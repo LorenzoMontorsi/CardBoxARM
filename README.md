@@ -7,7 +7,7 @@
 **ARM64 virtual machines on Macs with Apple Silicon, written in Rust.**<br>
 Linux and Windows 11 in a window on your Mac, at full speed.
 
-<sub><a href="#-download--scarica">Download</a> · <a href="#english">English</a> · <a href="#italiano">Italiano</a> · <a href="firmware/README.md">Firmware</a> · <a href="https://github.com/LorenzoMontorsi/CardBox">CardBox for Intel / per Intel</a></sub>
+<sub><a href="#%EF%B8%8F-download--scarica">Download</a> · <a href="#english">English</a> · <a href="#italiano">Italiano</a> · <a href="firmware/README.md">Firmware</a> · <a href="https://github.com/LorenzoMontorsi/CardBox">CardBox for Intel / per Intel</a></sub>
 
 <img src="docs/img/fedora.png" width="820" alt="Fedora in a CardBox ARM window">
 
