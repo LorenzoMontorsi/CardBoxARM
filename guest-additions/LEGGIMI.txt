@@ -1,0 +1,40 @@
+CardBox ARM Guest Additions
+===========================
+
+Windows 11 ARM64: fai doppio clic su Installa.cmd e conferma. Installa:
+  - i driver virtio (porta seriale, cartelle, schermo), firmati da Microsoft:
+    non serve la modalita' test;
+  - l'agente per gli appunti condivisi e per i file trascinati sulla finestra
+    (e' un programma x64: lo traduce Windows);
+  - le cartelle condivise, nell'unita' Z:.
+Alla fine riavvia Windows.
+
+Linux: i driver ci sono gia'. Dal terminale, nella cartella del CD:
+    sudo sh linux/installa.sh
+Installa l'agente (spice-vdagent) dai pacchetti della distribuzione e monta le
+cartelle condivise in /media/cardbox. Poi esci e rientra nella sessione.
+
+Appunti e cartelle si scelgono nelle impostazioni della macchina, alla voce
+"Condivisione con il Mac".
+
+Licenze (cartella licenze):
+  - driver virtio-win 0.1.302, BSD a 3 clausole
+    https://github.com/virtio-win/kvm-guest-drivers-windows
+  - vd_agent per Windows 0.13.0 (fork nefarius), GPL 2 o successiva, con i
+    sorgenti
+    https://github.com/nefarius/vd_agent
+  - WinFsp 2.2 - Windows File System Proxy, Copyright (C) Bill Zissimopoulos,
+    GPL 3 con eccezione per il software libero
+    https://github.com/winfsp/winfsp
+
+
+English
+-------
+Windows 11 ARM64: double-click Installa.cmd and confirm. It installs the
+virtio drivers, signed by Microsoft, the agent for the shared clipboard and
+the files dropped on the window, and the shared folders (drive Z:). Then
+restart Windows.
+Linux: the drivers are already there. From a terminal, in the folder of the
+CD, "sudo sh linux/installa.sh" installs the agent from the packages of the
+distribution and mounts the shared folders in /media/cardbox. Then log out
+and in again.

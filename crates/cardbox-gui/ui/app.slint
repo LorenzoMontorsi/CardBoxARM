@@ -25,6 +25,13 @@ export struct VmItem {
 }
 
 // The settings being edited.
+export struct FolderItem {
+    name: string,
+    path: string,
+    read-only: bool,
+    missing: bool,
+}
+
 export global Form {
     in-out property <string> description;
     in-out property <int> memory: 2048;
@@ -42,6 +49,9 @@ export global Form {
     in property <string> mac;
     in-out property <bool> audio;
     in-out property <bool> microphone;
+    // Off, to the machine, from the machine, both ways.
+    in-out property <int> clipboard;
+    in property <[FolderItem]> folders;
     // The machine runs.
     in property <bool> locked;
     in-out property <bool> dirty;
@@ -50,6 +60,10 @@ export global Form {
     callback add-disk(int);
     callback remove-disk(int);
     callback new-mac();
+    callback add-additions();
+    callback add-folder();
+    callback remove-folder(int);
+    callback folder-read-only(int, bool);
     callback save();
     callback revert();
 }
@@ -198,6 +212,7 @@ component SettingsPanel inherits VerticalLayout {
                         vertical-alignment: center;
                     }
                     Button { text: "Scegli ISO…"; enabled: !Form.locked; clicked => { Form.choose-cd(); } }
+                    Button { text: "Guest Additions"; enabled: !Form.locked; clicked => { Form.add-additions(); } }
                     Button { text: "Espelli"; enabled: !Form.locked && Form.cdrom != ""; clicked => { Form.eject-cd(); } }
                 }
             }
@@ -244,6 +259,49 @@ component SettingsPanel inherits VerticalLayout {
                         checked <=> Form.microphone;
                         enabled: !Form.locked && Form.audio;
                         toggled => { Form.dirty = true; }
+                    }
+                }
+            }
+            GroupBox {
+                title: "Condivisione con il Mac";
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Appunti"; vertical-alignment: center; }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: ["Disattivati", "Dal Mac alla macchina", "Dalla macchina al Mac", "Nei due sensi"];
+                            current-index <=> Form.clipboard;
+                            enabled: !Form.locked;
+                            selected => { Form.dirty = true; }
+                        }
+                    }
+                    for folder[i] in Form.folders: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: folder.name + " — " + folder.path + (folder.missing ? " (non trovata)" : "");
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        CheckBox {
+                            text: "Sola lettura";
+                            checked: folder.read-only;
+                            enabled: !Form.locked;
+                            toggled => { Form.folder-read-only(i, self.checked); }
+                        }
+                        Button { text: "Rimuovi"; enabled: !Form.locked; clicked => { Form.remove-folder(i); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { text: "Aggiungi cartella..."; enabled: !Form.locked; clicked => { Form.add-folder(); } }
+                    }
+                    Text {
+                        wrap: word-wrap;
+                        opacity: 0.6;
+                        text: "Nella macchina servono le Guest Additions: inserisci il loro CD qui sopra, alla voce «CD/DVD», avvia la macchina e apri il CD. I file si trascinano sulla finestra.";
                     }
                 }
             }

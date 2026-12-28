@@ -6,13 +6,13 @@ use cardbox_arm::boot::{BootConfig, DEFAULT_CMDLINE};
 use cardbox_arm::machine::{
     self, NewBoot, NewMachine, STOP_REQUEST, WINDOWS, find, find_iso, request_stop,
 };
-use cardbox_core::{NetAttachment, Resolution, VmConfig, VmManager};
-use cardbox_vmm::machine_arm::viewer::{ArmScreens, ArmViewer};
+use cardbox_core::{ClipboardMode, NetAttachment, Resolution, VmConfig, VmManager};
+use cardbox_vmm::machine_arm::viewer::{ArmAgent, ArmScreens, ArmViewer};
 use cardbox_vmm::machine_arm::{
     ArmAudio, ArmBoot, ArmConfig, ArmDevices, ArmDisk, ArmMachine, ArmSerialInput, ArmStop,
     ArmStopHandle, MAX_CPUS,
 };
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
@@ -85,11 +85,27 @@ enum Command {
     /// Insert or eject an ISO image, which the guest sees as a read-only disk.
     Cdrom {
         vm: String,
-        #[arg(required_unless_present = "eject")]
+        #[arg(required_unless_present_any = ["eject", "additions"])]
         iso: Option<PathBuf>,
         #[arg(long, conflicts_with = "iso")]
         eject: bool,
+        /// Insert the CD of the Guest Additions.
+        #[arg(long, conflicts_with_all = ["iso", "eject"])]
+        additions: bool,
     },
+    /// Show, add or remove the folders that a machine sees.
+    Share {
+        vm: String,
+        /// A folder to add.
+        folder: Option<PathBuf>,
+        #[arg(long, requires = "folder")]
+        read_only: bool,
+        /// Name of a folder to remove.
+        #[arg(long, conflicts_with = "folder")]
+        remove: Option<String>,
+    },
+    /// Choose which way copied text and pictures go.
+    Clipboard { vm: String, mode: Clipboard },
     /// Run a machine with its serial console on this terminal (Ctrl-] powers
     /// it off).
     Start {
@@ -107,6 +123,14 @@ enum Command {
     Clone { vm: String, name: String },
     /// Delete a machine and the disks in its folder.
     Delete { vm: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Clipboard {
+    Off,
+    ToGuest,
+    ToHost,
+    Both,
 }
 
 pub fn run() -> Result<()> {
@@ -183,10 +207,56 @@ pub fn run() -> Result<()> {
             }
             boot.save(&dir)
         }
-        Command::Cdrom { vm, iso, .. } => {
+        Command::Cdrom {
+            vm, iso, additions, ..
+        } => {
             let (mut vm, _) = find(&m, &vm)?;
             let _lock = m.lock(&vm.name)?;
             vm.cdrom = iso.as_deref().map(find_iso).transpose()?;
+            if additions {
+                machine::insert_additions(&m, &mut vm)?;
+            }
+            Ok(m.save(&vm)?)
+        }
+        Command::Share {
+            vm,
+            folder,
+            read_only,
+            remove,
+        } => {
+            let (mut vm, _) = find(&m, &vm)?;
+            if folder.is_some() || remove.is_some() {
+                let _lock = m.lock(&vm.name)?;
+                if let Some(folder) = folder {
+                    let path = folder
+                        .canonicalize()
+                        .with_context(|| format!("cannot find {}", folder.display()))?;
+                    machine::share(&mut vm, path, read_only);
+                }
+                if let Some(name) = remove {
+                    let before = vm.shared_folders.len();
+                    vm.shared_folders.retain(|f| f.name != name);
+                    if vm.shared_folders.len() == before {
+                        bail!("'{}' has no shared folder '{name}'", vm.name);
+                    }
+                }
+                m.save(&vm)?;
+            }
+            for f in &vm.shared_folders {
+                let mode = if f.read_only { " (read only)" } else { "" };
+                println!("{}  {}{mode}", f.name, f.path.display());
+            }
+            Ok(())
+        }
+        Command::Clipboard { vm, mode } => {
+            let (mut vm, _) = find(&m, &vm)?;
+            let _lock = m.lock(&vm.name)?;
+            vm.clipboard = match mode {
+                Clipboard::Off => ClipboardMode::Disabled,
+                Clipboard::ToGuest => ClipboardMode::ToGuest,
+                Clipboard::ToHost => ClipboardMode::ToHost,
+                Clipboard::Both => ClipboardMode::Bidirectional,
+            };
             Ok(m.save(&vm)?)
         }
         Command::Start { vm, from_cdrom } => start(&m, &vm, from_cdrom),
@@ -258,6 +328,8 @@ fn arm_config(m: &VmManager, vm: &VmConfig, boot: &BootConfig) -> Result<ArmConf
             pipes: crate::host_audio::start(),
             microphone: vm.audio_input,
         }),
+        agent: None,
+        shared_folders: vm.shared_folders.clone(),
         local_clock: vm.local_clock(),
         screen: Some(vm.display.resolution.unwrap_or(Resolution::DEFAULT)),
     })
@@ -277,7 +349,10 @@ fn start(m: &VmManager, name: &str, from_cdrom: bool) -> Result<()> {
     let _ = fs::remove_file(&request);
     let mut config = arm_config(m, &vm, &boot)?;
     let screens = ArmScreens::default();
-    let _viewer = ArmViewer::start(&m.vm_dir(&vm.name), screens.clone())
+    let agent = ArmAgent::default();
+    agent.link.set_mode(vm.clipboard);
+    config.agent = vm.guest_agent.then(|| agent.link.clone());
+    let _viewer = ArmViewer::start(&m.vm_dir(&vm.name), screens.clone(), agent.clone())
         .context("cannot publish the screen")?;
     if from_cdrom && let ArmBoot::Uefi { order, .. } = &mut config.boot {
         order.rotate_right(1);
@@ -299,6 +374,7 @@ fn start(m: &VmManager, name: &str, from_cdrom: bool) -> Result<()> {
             Err(e) => break Err(e),
         };
         *screens.lock().unwrap() = machine.screen();
+        *agent.port.lock().unwrap() = machine.agent();
         let first = current
             .lock()
             .unwrap()

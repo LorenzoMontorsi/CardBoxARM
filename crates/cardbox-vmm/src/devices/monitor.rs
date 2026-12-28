@@ -3,7 +3,8 @@
 use cardbox_core::Resolution;
 
 /// The EDID 1.4 block of a digital monitor whose native resolution is `r`
-/// at 60 Hz (CVT reduced blanking), with the usual smaller ones.
+/// at 60 Hz (CVT reduced blanking), with the usual ones: larger ones too,
+/// because Windows only offers what is here.
 pub(super) fn edid(r: Resolution) -> [u8; 128] {
     let (w, h) = (r.width as u32, r.height as u32);
     let mut e = [0u8; 128];
@@ -22,16 +23,16 @@ pub(super) fn edid(r: Resolution) -> [u8; 128] {
     e[36] = 0x08; // 1024x768
     let mut standard = [[1u8, 1]; 8];
     let sizes = [
+        (1920, 0x00), // 16:10
         (1920, 0xC0), // 16:9
-        (1680, 0x00), // 16:10
+        (1680, 0x00),
         (1600, 0xC0),
         (1440, 0x00),
         (1280, 0xC0),
         (1280, 0x00),
     ];
-    let fitting = sizes.iter().filter(|(x, _)| *x <= w);
-    for (s, (x, aspect)) in standard.iter_mut().zip(fitting) {
-        *s = [(x / 8 - 31) as u8, *aspect]; // 60 Hz
+    for (s, (x, aspect)) in standard.iter_mut().zip(sizes) {
+        *s = [(x / 8 - 31) as u8, aspect]; // 60 Hz
     }
     e[38..54].copy_from_slice(standard.as_flattened());
 

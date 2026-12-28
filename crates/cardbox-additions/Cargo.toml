@@ -1,0 +1,12 @@
+[package]
+name = "cardbox-additions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3.27.0"

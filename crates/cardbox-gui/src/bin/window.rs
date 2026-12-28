@@ -7,7 +7,8 @@
 use anyhow::{Context, Result, bail};
 use cardbox_arm::machine;
 use cardbox_core::Resolution;
-use cardbox_vmm::remote::ViewerClient;
+use cardbox_vmm::remote::{AgentClient, SCREEN_HEIGHT, SCREEN_WIDTH, ViewerClient};
+use clipboard::Exchange;
 use physical_keys::PhysicalKeys;
 use slint::winit_030::winit::event::{ElementState, WindowEvent};
 use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
@@ -15,10 +16,15 @@ use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[path = "../bmp.rs"]
+mod bmp;
+#[path = "../clipboard.rs"]
+mod clipboard;
 #[path = "../physical_keys.rs"]
 mod physical_keys;
 
@@ -64,6 +70,43 @@ impl MouseState {
     fn send(&self, client: &ViewerClient, wheel: i32) {
         if let Some((x, y)) = self.pos {
             client.pointer(x, y, self.buttons, wheel);
+        }
+    }
+}
+
+/// The resolution for a screen area of `area` physical pixels. Some drivers
+/// want a width multiple of 8.
+fn resolution_for(area: (u32, u32)) -> Resolution {
+    let fit = |v: u32, range: RangeInclusive<u16>| {
+        v.clamp(*range.start() as u32, *range.end() as u32) as u16
+    };
+    Resolution {
+        width: fit(area.0, SCREEN_WIDTH) & !7,
+        height: fit(area.1, SCREEN_HEIGHT),
+    }
+}
+
+/// Makes the screen of the guest follow the window.
+struct Follow {
+    area: (u32, u32),
+    since: Instant,
+    asked: Option<Resolution>,
+}
+
+impl Follow {
+    /// Called often. Waits for the window to keep its size for a moment:
+    /// every change makes the guest redraw everything.
+    fn update(&mut self, area: (u32, u32), client: &ViewerClient) {
+        if area != self.area {
+            (self.area, self.since) = (area, Instant::now());
+        }
+        let size = resolution_for(area);
+        if self.since.elapsed() >= Duration::from_millis(300)
+            && area.0 > 0
+            && self.asked != Some(size)
+        {
+            client.resize(size);
+            self.asked = Some(size);
         }
     }
 }
@@ -279,6 +322,8 @@ fn main() -> Result<()> {
     let client = ViewerClient::connect(&manager.vm_dir(&cfg.name), Duration::from_millis(16))
         .with_context(|| format!("'{}' non è in esecuzione", cfg.name))?;
 
+    let exchange = Exchange::start(AgentClient::connect(&manager.vm_dir(&cfg.name))?);
+
     let ui = VmWindow::new()?;
     ui.set_vm_name(cfg.name.as_str().into());
     ui.set_info(cfg.os_type.as_str().into());
@@ -290,7 +335,13 @@ fn main() -> Result<()> {
     {
         let (client, sent, weak) = (client.clone(), sent.clone(), ui.as_weak());
         let mut keys = PhysicalKeys::default();
+        let exchange = exchange.clone();
         ui.window().on_winit_window_event(move |_, event| {
+            match event {
+                WindowEvent::Focused(on) => exchange.set_focused(*on),
+                WindowEvent::DroppedFile(path) => exchange.drop_file(path.clone()),
+                _ => {}
+            }
             let codes = match event {
                 WindowEvent::Focused(false) => keys.release_all(),
                 WindowEvent::KeyboardInput {
@@ -425,6 +476,11 @@ fn main() -> Result<()> {
         let first = cfg.display.resolution.unwrap_or(Resolution::DEFAULT);
         let (mut placed, mut ticks, mut seq) = (false, 0u32, 0);
         let mut closing_at = None;
+        let mut follow = cfg.display.auto_resize.then(|| Follow {
+            area: (0, 0),
+            since: Instant::now(),
+            asked: None,
+        });
         timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
             let Some(ui) = weak.upgrade() else { return };
             ticks = ticks.wrapping_add(1);
@@ -437,6 +493,9 @@ fn main() -> Result<()> {
                 });
             }
             let mut shown = notice.borrow_mut();
+            if let Some(text) = exchange.take_notice() {
+                *shown = Some((text, Instant::now()));
+            }
             shown.take_if(|(_, at)| at.elapsed() > Duration::from_secs(6));
             ui.set_notice(shown.as_ref().map_or("", |(text, _)| text).into());
             if !placed {
@@ -468,6 +527,9 @@ fn main() -> Result<()> {
                 (ui.get_screen_width() * k).round() as u32,
                 (ui.get_screen_height() * k).round() as u32,
             );
+            if let Some(follow) = follow.as_mut().filter(|_| placed) {
+                follow.update(area, &client);
+            }
             let (w, h) = screen_size.get();
             ui.set_exact(fills((w as u32, h as u32), area));
         });
@@ -480,6 +542,14 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use slint::platform::Key;
+
+    #[test]
+    fn the_guest_gets_sizes_it_accepts() {
+        let size = |w, h| resolution_for((w, h)).to_string();
+        assert_eq!(size(1285, 803), "1280x803");
+        assert_eq!(size(100, 100), "640x480");
+        assert_eq!(size(9000, 9000), "3840x2160");
+    }
 
     #[test]
     fn a_picture_that_fills_the_window_is_not_scaled() {

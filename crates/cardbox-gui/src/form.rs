@@ -1,11 +1,11 @@
 //! The settings page: a copy of the definition of the selected machine that
 //! the page edits and "Salva" writes back.
 
-use crate::{AppWindow, Form};
+use crate::{AppWindow, FolderItem, Form};
 use anyhow::{Result, bail};
 use cardbox_arm::machine;
 use cardbox_core::config::DISK_SLOTS;
-use cardbox_core::{NetAdapter, NetAttachment, Resolution, VmConfig, VmManager};
+use cardbox_core::{ClipboardMode, NetAdapter, NetAttachment, Resolution, VmConfig, VmManager};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::path::PathBuf;
 
@@ -21,6 +21,14 @@ const RESOLUTIONS: [(u16, u16); 10] = [
     (1920, 1200),
     (2560, 1440),
     (3840, 2160),
+];
+
+/// In the order of the list.
+const CLIPBOARD: [ClipboardMode; 4] = [
+    ClipboardMode::Disabled,
+    ClipboardMode::ToGuest,
+    ClipboardMode::ToHost,
+    ClipboardMode::Bidirectional,
 ];
 
 pub fn init(ui: &AppWindow) {
@@ -86,6 +94,8 @@ impl Draft {
         f.set_network(nat(c).is_some_and(|n| n.enabled));
         f.set_audio(c.audio);
         f.set_microphone(c.audio_input);
+        let mode = CLIPBOARD.iter().position(|m| *m == c.clipboard);
+        f.set_clipboard(mode.unwrap_or(0) as i32);
         self.show_lists(ui, m);
         f.set_dirty(false);
     }
@@ -102,6 +112,17 @@ impl Draft {
             .collect();
         f.set_disks(ModelRc::new(VecModel::from(disks)));
         f.set_room(c.disks.len() < DISK_SLOTS.len());
+        let folders: Vec<FolderItem> = c
+            .shared_folders
+            .iter()
+            .map(|f| FolderItem {
+                name: f.name.as_str().into(),
+                path: f.path.display().to_string().into(),
+                read_only: f.read_only,
+                missing: !f.path.is_dir(),
+            })
+            .collect();
+        f.set_folders(ModelRc::new(VecModel::from(folders)));
         f.set_mac(nat(c).map_or("", |n| &n.mac).into());
     }
 
@@ -157,6 +178,7 @@ impl Draft {
         }
         c.audio = f.get_audio();
         c.audio_input = f.get_microphone();
+        c.clipboard = CLIPBOARD[f.get_clipboard().clamp(0, 3) as usize];
         if let Some(iso) = c.cdrom.as_ref().filter(|p| !p.is_file()) {
             bail!("file ISO non trovato: {}", iso.display());
         }

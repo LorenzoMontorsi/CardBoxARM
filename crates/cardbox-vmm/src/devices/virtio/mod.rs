@@ -1,4 +1,5 @@
-//! Paravirtual devices: virtio-net, virtio-blk and virtio-gpu on the virtio PCI transport, as "transitional" devices: the legacy (0.9.5) interface for
+//! Paravirtual devices: virtio-net, virtio-blk, virtio-serial, virtio-fs and virtio-gpu on
+//! the virtio PCI transport, as "transitional" devices: the legacy (0.9.5) interface for
 //! SeaBIOS and old drivers, and the modern one (virtio 1.x) with MSI-X.
 //!
 //! Each device is a PCI function (vendor 1AF4). BAR0 is the legacy
@@ -30,12 +31,16 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
 mod blk;
+mod console;
+mod fs;
 mod gpu;
 mod msix;
 mod net;
 mod queue;
 
 pub use blk::{VirtioBlk, VirtioBlkMmio, pci_function as blk_pci_function};
+pub use console::{AgentHandle, VirtioConsole, pci_function as console_pci_function};
+pub use fs::{TAG as FS_TAG, VirtioFs, pci_function as fs_pci_function};
 pub use gpu::{GpuHandle, VIRTIO_VGA_ID, VirtioGpu, upgrade_vga};
 use msix::Msix;
 pub use msix::NO_VECTOR;

@@ -558,6 +558,35 @@ fn main() -> Result<()> {
         cfg.disks.remove(i as usize);
         Ok(())
     });
+    edit!(on_add_additions, |cfg, m| {
+        machine::insert_additions(m, cfg)
+    });
+    edit!(on_remove_folder, |cfg, _m, i: i32| {
+        cfg.shared_folders.remove(i as usize);
+        Ok(())
+    });
+    edit!(on_folder_read_only, |cfg, _m, i: i32, on: bool| {
+        cfg.shared_folders[i as usize].read_only = on;
+        Ok(())
+    });
+    {
+        let (state, weak) = (state.clone(), weak.clone());
+        form.on_add_folder(move || {
+            let folder = rfd::FileDialog::new()
+                .set_title("Scegli la cartella da condividere")
+                .pick_folder();
+            let (Some(folder), Some(ui)) = (folder, weak.upgrade()) else {
+                return;
+            };
+            let st = &mut *state.borrow_mut();
+            if let Some(d) = &mut st.draft {
+                d.edit(&ui, &st.manager, |cfg, _| {
+                    machine::share(cfg, folder, false);
+                    Ok(())
+                });
+            }
+        });
+    }
     edit!(on_new_mac, |cfg, _m| {
         cfg.regenerate_macs();
         Ok(())

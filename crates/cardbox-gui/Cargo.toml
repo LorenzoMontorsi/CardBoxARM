@@ -16,6 +16,7 @@ path = "src/bin/window.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 cardbox-arm.workspace = true
 cardbox-core.workspace = true
 cardbox-vmm.workspace = true

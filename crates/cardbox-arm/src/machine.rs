@@ -3,7 +3,7 @@
 use crate::boot::BootConfig;
 use anyhow::{Context, Result, bail};
 use cardbox_core::disk::{self, DiskFormat};
-use cardbox_core::{DiskAttachment, Firmware, VmConfig, VmManager};
+use cardbox_core::{DiskAttachment, Firmware, SharedFolder, VmConfig, VmManager};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -148,6 +148,40 @@ pub fn request_stop(m: &VmManager, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// A free name for a folder: its own, if it has one (a whole disk does not).
+fn folder_name(path: &Path, others: &[SharedFolder]) -> String {
+    let own = path
+        .file_name()
+        .map(|n| n.to_string_lossy().trim_matches(['.', ' ']).to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Disco".into());
+    let taken = |n: &String| {
+        let n = n.to_lowercase();
+        others.iter().any(|f| f.name.to_lowercase() == n)
+    };
+    let numbered = (2..).map(|i| format!("{own} {i}"));
+    std::iter::once(own.clone())
+        .chain(numbered)
+        .find(|n| !taken(n))
+        .unwrap_or(own)
+}
+
+/// Shares the folder `path`.
+pub fn share(cfg: &mut VmConfig, path: PathBuf, read_only: bool) {
+    cfg.shared_folders.push(SharedFolder {
+        name: folder_name(&path, &cfg.shared_folders),
+        path,
+        read_only,
+    });
+}
+
+/// Puts the CD of the Guest Additions in the drive.
+pub fn insert_additions(m: &VmManager, cfg: &mut VmConfig) -> Result<()> {
+    let iso = cardbox_additions::obtain_image(m.home()).context("cannot write the CD")?;
+    cfg.cdrom = Some(iso);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +240,16 @@ mod tests {
         new.windows = true;
         let vm = create(&m, &new).unwrap();
         assert!(vm.tpm && vm.secure_boot && vm.local_clock());
+    }
+
+    #[test]
+    fn shared_folders_have_different_names() {
+        let mut c = VmConfig::new("a");
+        for path in ["/a/Foto", "/b/foto", "/"] {
+            share(&mut c, path.into(), false);
+        }
+        let names: Vec<_> = c.shared_folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["Foto", "foto 2", "Disco"]);
+        c.validate().unwrap();
     }
 }

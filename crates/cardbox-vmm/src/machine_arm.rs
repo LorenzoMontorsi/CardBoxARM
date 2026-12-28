@@ -7,6 +7,7 @@ mod acpi;
 mod fdt;
 pub mod viewer;
 
+use crate::agent::AgentLink;
 use crate::audio::AudioPipes;
 use crate::backend::hvf_arm::{
     ArmBus, ArmExit, ArmKicker, ArmMemory, ArmVcpu, ArmVm, GicLayout, HostPages, host_counter,
@@ -33,11 +34,13 @@ use crate::devices::pci::{PciFunction, PciIrq};
 use crate::devices::tpm::Tpm;
 use crate::devices::usb::UsbDevice;
 use crate::devices::usb::tablet::{Tablet, TabletHandle};
-use crate::devices::virtio::{self, GpuHandle, VirtioBlk, VirtioGpu, VirtioNet};
+use crate::devices::virtio::{
+    self, AgentHandle, GpuHandle, VirtioBlk, VirtioConsole, VirtioFs, VirtioGpu, VirtioNet,
+};
 use crate::net::nat::{self, NatConfig};
 use crate::{Result, VmmError};
-use cardbox_core::Resolution;
 use cardbox_core::disk::open_disk;
+use cardbox_core::{Resolution, SharedFolder};
 use fdt::FdtWriter;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -96,6 +99,8 @@ const NET_DEV: u8 = 1;
 const GPU_DEV: u8 = 16;
 const USB_DEV: u8 = 17;
 const AUDIO_DEV: u8 = 18;
+const AGENT_DEV: u8 = 19;
+const FS_DEV: u8 = 20;
 const DISK_DEV: u8 = 2;
 
 pub const MAX_CPUS: u8 = 8;
@@ -151,6 +156,10 @@ pub struct ArmConfig {
     pub tpm: Option<PathBuf>,
     /// A sound card.
     pub audio: Option<ArmAudio>,
+    /// A port for the agent in the guest: clipboard and dropped files.
+    pub agent: Option<Arc<AgentLink>>,
+    /// Folders of the host that the guest sees.
+    pub shared_folders: Vec<SharedFolder>,
     /// The clock shows the local time of the host rather than UTC.
     pub local_clock: bool,
 }
@@ -175,6 +184,8 @@ impl ArmConfig {
             screen: None,
             tpm: None,
             audio: None,
+            agent: None,
+            shared_folders: Vec::new(),
             local_clock: false,
         }
     }
@@ -210,6 +221,7 @@ struct Shared {
     tpm: Option<Mutex<ArmTpm>>,
     pci: PcieRoot,
     screen: Option<ArmScreen>,
+    agent: Option<AgentHandle>,
     cpus: Vec<Cpu>,
     stop: AtomicBool,
     result: Mutex<Option<Result<ArmStop>>>,
@@ -323,7 +335,7 @@ impl ArmMachine {
         // The firmware draws on the screen in memory until, if ever, the guest
         // drives the video card.
         let ramfb = (standard && config.screen.is_some()).then(|| RamFb::new(vm.memory().shared()));
-        let (pci, screen) = pci_devices(config, vm.memory(), ramfb.clone())?;
+        let (pci, screen, agent) = pci_devices(config, vm.memory(), ramfb.clone())?;
         let shared = Shared {
             uart: Mutex::new(uart),
             rtc: Mutex::new(Pl031::new(config.local_clock)),
@@ -332,6 +344,7 @@ impl ArmMachine {
             tpm: tpm.map(Mutex::new),
             pci,
             screen,
+            agent,
             cpus: cpus.collect(),
             stop: AtomicBool::new(false),
             result: Mutex::new(None),
@@ -349,6 +362,11 @@ impl ArmMachine {
 
     pub fn screen(&self) -> Option<ArmScreen> {
         self.shared.screen.clone()
+    }
+
+    /// The agent in the guest, if the machine has the port for it.
+    pub fn agent(&self) -> Option<AgentHandle> {
+        self.shared.agent.clone()
     }
 
     pub fn stop_handle(&self) -> ArmStopHandle {
@@ -442,7 +460,7 @@ fn pci_devices(
     config: &ArmConfig,
     mem: &ArmMemory,
     ramfb: Option<RamFb>,
-) -> Result<(PcieRoot, Option<ArmScreen>)> {
+) -> Result<(PcieRoot, Option<ArmScreen>, Option<AgentHandle>)> {
     let mut root = PcieRoot::new();
     let sink = pcie::message_sink(|intid| send_msi(MSI_BASE, intid));
     // The devices also want an interrupt pin, which leads nowhere: drivers
@@ -528,23 +546,48 @@ fn pci_devices(
         root.add_memory(memory, hda::MMIO_SIZE, Box::new(card));
     }
 
+    let agent = config.agent.as_ref().map(|link| {
+        let (bars, io, memory) = bars();
+        let (f, irq) = virtio::console_pci_function(bars, pin(AGENT_DEV), Some(sink.clone()));
+        root.add_function(AGENT_DEV, f);
+        let console = VirtioConsole::new(mem.shared(), irq, link.clone());
+        let handle = console.agent(Arc::default());
+        root.add_memory(memory, mmio_size, Box::new(console.clone()));
+        root.add_io(io, io_size, Box::new(console));
+        handle
+    });
+    if !config.shared_folders.is_empty() {
+        let (memory, bar) = pcie::memory_bar();
+        let (f, irq) = virtio::fs_pci_function(bar, pin(FS_DEV), Some(sink.clone()));
+        root.add_function(FS_DEV, f);
+        let folders = config.shared_folders.clone();
+        let fs = VirtioFs::new(mem.shared(), irq, folders);
+        root.add_memory(memory, mmio_size, Box::new(fs));
+    }
+
     let mut screen = None;
     if let Some(size) = config.screen {
-        let gpu = ramfb.is_none().then(|| {
-            let (memory, mmio) = pcie::memory_bar();
-            let mut f = PciFunction::new(0x1AF4, 0x1050, 1, 0x03_80_00, 0);
-            // The driver of the firmware wants a subsystem above 0x3F.
+        let (memory, mmio) = pcie::memory_bar();
+        let mut f = PciFunction::new(0x1AF4, 0x1050, 1, 0x03_80_00, 0);
+        // The driver of the firmware wants a subsystem above 0x3F. Windows
+        // starts on the other screen, and drives this one with the Guest
+        // Additions: the firmware leaves it alone.
+        if ramfb.is_none() {
             f.set16(0x2C, 0x1AF4);
             f.set16(0x2E, 0x1100);
-            let irq = virtio::upgrade_vga(&mut f, mmio, pin(GPU_DEV), Some(sink.clone()));
-            let gpu = VirtioGpu::new(mem.shared(), irq, size);
-            let handle = gpu.handle(Arc::default());
-            root.add_function(GPU_DEV, f);
-            root.add_memory(memory, mmio_size, Box::new(gpu));
-            handle
-        });
+        }
+        let irq = virtio::upgrade_vga(&mut f, mmio, pin(GPU_DEV), Some(sink.clone()));
+        let size = if ramfb.is_some() {
+            Resolution::DEFAULT
+        } else {
+            size
+        };
+        let gpu = VirtioGpu::new(mem.shared(), irq, size);
+        let handle = gpu.handle(Arc::default());
+        root.add_function(GPU_DEV, f);
+        root.add_memory(memory, mmio_size, Box::new(gpu));
         let s = screen.insert(ArmScreen {
-            gpu,
+            gpu: handle,
             ramfb,
             tablet: TabletHandle::default(),
             keyboard: KeyboardHandle::default(),
@@ -578,13 +621,15 @@ fn pci_devices(
             nat::spawn(nat, from_guest, Box::new(deliver))?;
         }
     }
-    Ok((root, screen))
+    Ok((root, screen, agent))
 }
 
 /// The screen, the keyboard and the pointer, from any thread.
 #[derive(Clone)]
 pub struct ArmScreen {
-    gpu: Option<GpuHandle>,
+    /// The video card; the guest may have no driver for it.
+    gpu: GpuHandle,
+    /// The screen of the firmware.
     ramfb: Option<RamFb>,
     tablet: TabletHandle,
     keyboard: KeyboardHandle,
@@ -595,10 +640,19 @@ impl ArmScreen {
     /// Draws the screen as RGB; returns its width and height, or None while
     /// the guest shows nothing.
     pub fn render(&self, rgb: &mut Vec<u8>) -> Option<(usize, usize)> {
-        if let Some(ramfb) = &self.ramfb {
-            return ramfb.render(rgb);
+        match &self.ramfb {
+            Some(ramfb) if self.gpu.size().is_none() => ramfb.render(rgb),
+            _ => self.gpu.render(rgb),
         }
-        self.gpu.as_ref()?.render(rgb)
+    }
+
+    /// Asks the guest for another size, if it drives the video card. Not
+    /// Windows: for it a monitor that says something else is another one, and
+    /// it would forget to leave the screen of the firmware alone.
+    pub fn resize(&self, size: Resolution) {
+        if self.ramfb.is_none() {
+            self.gpu.set_screen(size);
+        }
     }
 
     /// PC scan codes, set 1.

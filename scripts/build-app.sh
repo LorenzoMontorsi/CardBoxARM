@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds "dist/CardBox ARM.app" and a zip of it, signed ad hoc (free: no
-# Apple developer account).
+# Apple developer account), and the CD of the Guest Additions: both go in
+# the release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
@@ -34,4 +35,7 @@ codesign --verify --strict --deep "$app"
 zip="dist/CardBox_arm-$version-macos-arm64.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
-shasum -a 256 "$zip"
+# The programs download it if they cannot use the one inside them.
+iso="dist/CardBox-ARM-Guest-Additions-$version.iso"
+cargo run --quiet --release --locked --target-dir target/app -p cardbox-additions --example write_cd "$iso"
+shasum -a 256 "$zip" "$iso"
