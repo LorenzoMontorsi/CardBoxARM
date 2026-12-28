@@ -2,6 +2,12 @@
 
 **ARM64 virtual machines on Macs with Apple Silicon, written in Rust.**
 
+> **Do you have an Intel processor?** This version is only for Apple Silicon (M1 and later): use
+> [CardBox](https://github.com/LorenzoMontorsi/CardBox) instead.
+>
+> **Hai un processore Intel?** Questa versione è solo per Apple Silicon (M1 e successivi): usa invece
+> [CardBox](https://github.com/LorenzoMontorsi/CardBox).
+
 [English](#english) · [Italiano](#italiano)
 
 ## English
