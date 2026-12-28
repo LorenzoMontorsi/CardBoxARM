@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>CardBox ARM</string>
+    <key>CFBundleDisplayName</key><string>CardBox ARM</string>
+    <key>CFBundleIdentifier</key><string>io.github.lorenzomontorsi.cardbox-arm</string>
+    <key>CFBundleExecutable</key><string>cardbox_arm-manager</string>
+    <key>CFBundleIconFile</key><string>cardbox</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+    <key>CFBundleVersion</key><string>@VERSION@</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Le macchine virtuali a cui lo permetti possono usare il microfono. / The virtual machines you allow can use the microphone.</string>
+</dict>
+</plist>
