@@ -14,7 +14,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 sed "s/@VERSION@/$version/" packaging/Info.plist > "$app/Contents/Info.plist"
 cp target/app/release/cardbox_arm target/app/release/cardbox_arm-manager \
     target/app/release/cardbox_arm-window "$app/Contents/MacOS/"
-cp LICENSE-MIT LICENSE-APACHE firmware/aavmf-licenses.txt "$app/Contents/Resources/"
+cp LICENSE-MIT LICENSE-APACHE firmware/aavmf-licenses.txt firmware/ovmf-licenses.txt "$app/Contents/Resources/"
 
 icons="$(mktemp -d)/cardbox.iconset"
 mkdir "$icons"

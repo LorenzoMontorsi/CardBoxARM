@@ -14,6 +14,7 @@ doc = false
 anyhow = "1.0.105"
 cardbox-additions.workspace = true
 cardbox-core.workspace = true
+cardbox-pc.workspace = true
 cardbox-vmm.workspace = true
 clap = { version = "4.6.10", features = ["derive", "env"] }
 cpal = "0.18.2"

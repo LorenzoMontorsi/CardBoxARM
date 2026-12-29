@@ -5,7 +5,8 @@
 # CardBox ARM
 
 **ARM64 virtual machines on Macs with Apple Silicon, written in Rust.**<br>
-Linux and Windows 11 in a window on your Mac, at full speed.
+Linux and Windows 11 in a window on your Mac, at full speed.<br>
+Systems for PCs (x86 and x64) too, translated.
 
 <sub><a href="#%EF%B8%8F-download--scarica">Download</a> · <a href="#english">English</a> · <a href="#italiano">Italiano</a> · <a href="firmware/README.md">Firmware</a> · <a href="https://github.com/LorenzoMontorsi/CardBox">CardBox for Intel / per Intel</a></sub>
 
@@ -56,6 +57,9 @@ Linux and Windows 11 in a window on your Mac, at full speed.
 <td valign="top"><h3>📋 Shared clipboard</h3>Text and pictures, both ways or only one.</td>
 <td valign="top"><h3>🫳 Drag and drop</h3>Drop files of the Mac on the window: they land in the machine.</td>
 </tr>
+<tr>
+<td valign="top" colspan="3"><h3>💾 Systems for PCs, 32 and 64 bits</h3>Windows 7 to 11 and Linux for x86 and x64. Their processors are translated to ARM64 while they run, so these machines are slower than the ARM ones.</td>
+</tr>
 </table>
 
 <table>
@@ -71,14 +75,14 @@ Linux and Windows 11 in a window on your Mac, at full speed.
 
 ## Getting started
 
-1. **Create** a machine with *Nuova* (New): choose Linux or Windows 11, the ARM64 ISO, memory and disk.
-2. **Start** it with *Avvia* (Start) and install the system in the window.
+1. **Create** a machine with *New*: choose the system, its ISO, memory and disk. For a system of PCs tick *The operating system is 32 or 64 bit (x86 or x64)*; without the tick the ISO must be for ARM64.
+2. **Start** it with *Start* and install the system in the window.
 3. **Eject** the ISO in the settings once the system is installed.
 4. **Guest Additions**, for shared folders, clipboard and dropped files: with the machine off, press *Guest Additions* in the settings, under *CD/DVD*, then start it.
    - **Windows:** open the CD, double-click `Installa.cmd`, then restart. The folders are in drive `Z:`, and dropped files in *Downloads*. The drivers are signed by Microsoft: no test mode.
    - **Linux:** run `sudo sh linux/installa.sh` from the CD, then log out and in. The folders are in `/media/cardbox`.
 
-The interface is in Italian for now.
+The interface speaks English and Italian: it starts in the language of the Mac, and you can change it at the bottom right.
 
 <details>
 <summary><b>Building from source</b></summary>
@@ -102,6 +106,7 @@ The program is inside the app: `CardBox ARM.app/Contents/MacOS/cardbox_arm`.
 ```sh
 cardbox_arm create Debian --memory 2048 --cpus 2 --disk-size 25600 --iso debian-arm64.iso
 cardbox_arm create Win11 --windows --memory 4096 --cpus 4 --disk-size 65536 --iso win11-arm64.iso
+cardbox_arm create Win7 --x86 windows7 --memory 2048 --cpus 4 --disk-size 40960 --iso win7.iso
 cardbox_arm start Debian      # the serial console is here; Ctrl-] powers off
 cardbox_arm view Debian       # opens the window
 cardbox_arm share Debian ~/Documents --read-only
@@ -127,13 +132,15 @@ In `~/CardBox ARM VMs`. Change the folder with `--home` or the `CARDBOX_ARM_HOME
 
 Tested on an M2 only.
 
-**Tested as guests:** Windows 11 Pro for ARM, Debian 13, Fedora 45 (Xfce).
+**Tested as guests, ARM:** Windows 11 Pro for ARM, Debian 13, Fedora 45 (Xfce).
 
-**Not there yet:** PC (x86) systems, bridged network, saved states, dragging files from the machine to the Mac. The screen of Linux follows the window; the one of Windows stays at 800x600 until you install the Guest Additions, then you choose the size in its settings, up to 1920x1200. There is no graphics acceleration. "Power off" pulls the plug: shut the system down from inside when you can.
+**Tested as guests, x86 and x64:** Windows 7 (32 and 64 bits), Windows 10 (32 bits), Windows 11 (64 bits), Linux Mint 27 and Debian 13 KDE (64 bits). The Guest Additions were tried on Windows 11 and Debian.
+
+**Not there yet:** bridged network, saved states, dragging files from the machine to the Mac. The screen of Linux follows the window; the one of Windows for ARM stays at 800x600 until you install the Guest Additions, then you choose the size in its settings, up to 1920x1200. There is no graphics acceleration. "Power off" pulls the plug: shut the system down from inside when you can.
 
 ## License
 
-[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), your choice. The UEFI firmware (edk2) and the Guest Additions (virtio-win, spice-vdagent, WinFsp) have their own licenses: details in [firmware](firmware/README.md) and [guest-additions](guest-additions/README.md).
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), your choice. The firmware (edk2, SeaBIOS) and the Guest Additions (virtio-win, spice-vdagent, WinFsp) have their own licenses: details in [firmware](firmware/README.md) and in the two folders of the Guest Additions, [ARM](guest-additions/README.md) and [PC](guest-additions-pc/README.md).
 
 ---
 
@@ -162,6 +169,9 @@ Tested on an M2 only.
 <td valign="top"><h3>📋 Appunti condivisi</h3>Testo e immagini, nei due sensi o in uno solo.</td>
 <td valign="top"><h3>🫳 Trascinamento</h3>Lascia i file del Mac sulla finestra: arrivano nella macchina.</td>
 </tr>
+<tr>
+<td valign="top" colspan="3"><h3>💾 Sistemi per PC, a 32 e 64 bit</h3>Windows da 7 a 11 e Linux per x86 e x64. I loro processori sono tradotti in ARM64 mentre girano, quindi queste macchine sono più lente di quelle ARM.</td>
+</tr>
 </table>
 
 <table>
@@ -177,12 +187,14 @@ Tested on an M2 only.
 
 ## Per iniziare
 
-1. **Crea** una macchina con *Nuova*: scegli Linux o Windows 11, la ISO ARM64, memoria e disco.
+1. **Crea** una macchina con *Nuova*: scegli il sistema, la sua ISO, memoria e disco. Per un sistema per PC spunta *Il sistema operativo è a 32 o 64 bit (x86 o x64)*; senza la spunta la ISO deve essere per ARM64.
 2. **Avvia** e installa il sistema nella finestra.
 3. **Espelli** la ISO dalle impostazioni, a sistema installato.
 4. **Guest Additions**, per cartelle, appunti e file trascinati: a macchina spenta premi *Guest Additions* nelle impostazioni, alla voce *CD/DVD*, poi avviala.
    - **Windows:** apri il CD, fai doppio clic su `Installa.cmd` e poi riavvia. Le cartelle sono nell'unità `Z:`, i file trascinati in *Download*. I driver sono firmati da Microsoft: niente modalità test.
    - **Linux:** lancia `sudo sh linux/installa.sh` dal CD, poi esci e rientra nella sessione. Le cartelle sono in `/media/cardbox`.
+
+L'interfaccia è in italiano e in inglese: parte nella lingua del Mac, e la cambi in basso a destra.
 
 <details>
 <summary><b>Compilare dai sorgenti</b></summary>
@@ -206,6 +218,7 @@ Il programma è dentro l'app: `CardBox ARM.app/Contents/MacOS/cardbox_arm`.
 ```sh
 cardbox_arm create Debian --memory 2048 --cpus 2 --disk-size 25600 --iso debian-arm64.iso
 cardbox_arm create Win11 --windows --memory 4096 --cpus 4 --disk-size 65536 --iso win11-arm64.iso
+cardbox_arm create Win7 --x86 windows7 --memory 2048 --cpus 4 --disk-size 40960 --iso win7.iso
 cardbox_arm start Debian      # la console seriale è qui; Ctrl-] spegne
 cardbox_arm view Debian       # apre la finestra
 cardbox_arm share Debian ~/Documents --read-only
@@ -231,10 +244,12 @@ In `~/CardBox ARM VMs`. Per cambiare cartella usa `--home` o la variabile `CARDB
 
 Provato solo su un M2.
 
-**Provati come sistemi ospiti:** Windows 11 Pro per ARM, Debian 13, Fedora 45 (Xfce).
+**Provati come sistemi ospiti, ARM:** Windows 11 Pro per ARM, Debian 13, Fedora 45 (Xfce).
 
-**Cosa manca ancora:** i sistemi per PC (x86), rete con ponte, stati salvati, trascinare file dalla macchina al Mac. Lo schermo di Linux segue la finestra; quello di Windows resta a 800x600 finché non installi le Guest Additions, poi scegli la misura nelle sue impostazioni, fino a 1920x1200. Non c'è accelerazione grafica. «Spegni» stacca la spina: quando puoi, spegni il sistema dall'interno.
+**Provati come sistemi ospiti, x86 e x64:** Windows 7 (32 e 64 bit), Windows 10 (32 bit), Windows 11 (64 bit), Linux Mint 27 e Debian 13 KDE (64 bit). Le Guest Additions sono state provate su Windows 11 e Debian.
+
+**Cosa manca ancora:** rete con ponte, stati salvati, trascinare file dalla macchina al Mac. Lo schermo di Linux segue la finestra; quello di Windows per ARM resta a 800x600 finché non installi le Guest Additions, poi scegli la misura nelle sue impostazioni, fino a 1920x1200. Non c'è accelerazione grafica. «Spegni» stacca la spina: quando puoi, spegni il sistema dall'interno.
 
 ## Licenza
 
-[MIT](LICENSE-MIT) oppure [Apache 2.0](LICENSE-APACHE), a scelta. Il firmware UEFI (edk2) e le Guest Additions (virtio-win, spice-vdagent, WinFsp) hanno le loro licenze: dettagli in [firmware](firmware/README.md) e [guest-additions](guest-additions/README.md).
+[MIT](LICENSE-MIT) oppure [Apache 2.0](LICENSE-APACHE), a scelta. Il firmware (edk2, SeaBIOS) e le Guest Additions (virtio-win, spice-vdagent, WinFsp) hanno le loro licenze: dettagli in [firmware](firmware/README.md) e nelle due cartelle delle Guest Additions, [ARM](guest-additions/README.md) e [PC](guest-additions-pc/README.md).

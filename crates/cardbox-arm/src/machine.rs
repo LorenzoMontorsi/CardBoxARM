@@ -1,6 +1,7 @@
 //! Creating, copying and stopping machines.
 
 use crate::boot::BootConfig;
+use crate::pc;
 use anyhow::{Context, Result, bail};
 use cardbox_core::disk::{self, DiskFormat};
 use cardbox_core::{DiskAttachment, Firmware, SharedFolder, VmConfig, VmManager};
@@ -120,18 +121,33 @@ pub fn find(m: &VmManager, name: &str) -> Result<(VmConfig, BootConfig)> {
     Ok((vm, boot))
 }
 
-/// The ARM machines in the folder.
+fn is_ours(m: &VmManager, vm: &VmConfig) -> bool {
+    pc::is_pc(vm) || BootConfig::is_in(&m.vm_dir(&vm.name))
+}
+
+/// A machine of either kind.
+pub fn get(m: &VmManager, name: &str) -> Result<VmConfig> {
+    let vm = m.get(name)?;
+    if !is_ours(m, &vm) {
+        bail!("'{}' is not a machine of CardBox ARM", vm.name);
+    }
+    Ok(vm)
+}
+
+/// The machines in the folder, of both kinds.
 pub fn list(m: &VmManager) -> Result<Vec<VmConfig>> {
     let mut all = m.list()?;
-    all.retain(|vm| BootConfig::is_in(&m.vm_dir(&vm.name)));
+    all.retain(|vm| is_ours(m, vm));
     Ok(all)
 }
 
 /// A full copy, with its own identity.
 pub fn clone(m: &VmManager, name: &str, new_name: &str) -> Result<VmConfig> {
-    let (vm, _) = find(m, name)?;
+    let vm = get(m, name)?;
     let clone = m.clone_vm(&vm.name, new_name)?;
-    if let Err(e) = BootConfig::copy(&m.vm_dir(&vm.name), &m.vm_dir(&clone.name)) {
+    if !pc::is_pc(&vm)
+        && let Err(e) = BootConfig::copy(&m.vm_dir(&vm.name), &m.vm_dir(&clone.name))
+    {
         // Nothing in it but what was just copied.
         let _ = m.delete(&clone.name);
         return Err(e);
@@ -175,9 +191,14 @@ pub fn share(cfg: &mut VmConfig, path: PathBuf, read_only: bool) {
     });
 }
 
-/// Puts the CD of the Guest Additions in the drive.
+/// Puts in the drive the CD of the Guest Additions for its kind of machine.
 pub fn insert_additions(m: &VmManager, cfg: &mut VmConfig) -> Result<()> {
-    let iso = cardbox_additions::obtain_image(m.home()).context("cannot write the CD")?;
+    let iso = if pc::is_pc(cfg) {
+        cardbox_additions::write_pc_image(m.home())
+    } else {
+        cardbox_additions::obtain_image(m.home())
+    }
+    .context("cannot write the CD")?;
     cfg.cdrom = Some(iso);
     Ok(())
 }

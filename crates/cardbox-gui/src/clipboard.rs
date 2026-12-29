@@ -5,6 +5,7 @@
 //! happens on a thread of its own.
 
 use crate::bmp;
+use crate::lang::tr;
 use cardbox_vmm::remote::AgentClient;
 use std::io;
 use std::path::PathBuf;
@@ -85,12 +86,21 @@ fn run(
         if let Some(path) = dropped {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let text = if path.is_dir() {
-                "Le cartelle non si trascinano: usa le cartelle condivise.".into()
+                tr!(
+                    "Le cartelle non si trascinano: usa le cartelle condivise.",
+                    "Folders cannot be dropped: use the shared folders."
+                )
             } else if !news.connected {
-                "Per ricevere i file trascinati servono le Guest Additions.".into()
+                tr!(
+                    "Per ricevere i file trascinati servono le Guest Additions.",
+                    "Dropped files need the Guest Additions in the machine."
+                )
             } else {
                 client.send_file(&path)?;
-                format!("Invio «{name}» alla macchina...")
+                tr!(
+                    "Invio «{name}» alla macchina...",
+                    "Sending “{name}” to the machine..."
+                )
             };
             *notice.lock().unwrap() = Some(text);
         }

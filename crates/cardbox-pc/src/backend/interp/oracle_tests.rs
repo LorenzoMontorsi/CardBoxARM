@@ -906,7 +906,6 @@ fn translated_sequences() {
                 | 0x90..=0x9F
                 | 0xA3..=0xAF
                 | 0xB0..=0xBB
-                | 0xB8
                 | 0xBE..=0xC1
                 | 0xC3
                 | 0xC7..=0xCF,

@@ -6,11 +6,16 @@
 //! typed there goes to its serial port.
 
 mod form;
+mod lang;
 
 use anyhow::{Context, Result, bail};
 use cardbox_arm::boot::BootConfig;
 use cardbox_arm::machine::{self, NewBoot, NewMachine};
-use cardbox_core::{NetAttachment, Resolution, VmConfig, VmManager, disk};
+use cardbox_arm::pc::{self, NewPc, System};
+use cardbox_core::{
+    NetAdapter, NetAttachment, NicModel, Resolution, StorageController, VmConfig, VmManager, disk,
+};
+use lang::tr;
 use slint::{
     ComponentHandle, ModelRc, SharedString, StandardListViewItem, Timer, TimerMode, VecModel,
 };
@@ -73,7 +78,7 @@ struct State {
 fn program(name: &str) -> Result<PathBuf> {
     let path = std::env::current_exe()?.with_file_name(name);
     if !path.is_file() {
-        bail!("{} non trovato", path.display());
+        bail!(tr!("{} non trovato", "{} not found", path.display()));
     }
     Ok(path)
 }
@@ -123,47 +128,75 @@ impl State {
         let path = self.manager.resolve_disk(cfg, &cfg.disks[n].path);
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         match disk::open_disk(&path, true) {
-            Ok(img) => format!(
+            Ok(img) => tr!(
                 "{file} ({}, {} occupati)",
+                "{file} ({}, {} used)",
                 human(img.sector_count() * disk::SECTOR_SIZE as u64),
                 human(img.allocated_bytes())
             ),
-            Err(e) => format!("{file} (non disponibile: {e})"),
+            Err(e) => tr!(
+                "{file} (non disponibile: {e})",
+                "{file} (not available: {e})"
+            ),
         }
     }
 
     fn item(&self, cfg: &VmConfig) -> VmItem {
         let running = self.is_running(&cfg.name);
         let windows = cfg.os_type == machine::WINDOWS;
+        let pc = pc::is_pc(cfg);
         let dir = self.manager.vm_dir(&cfg.name);
-        let kind = if windows { "NVMe" } else { "virtio" };
+        let kind = match cfg.storage {
+            _ if windows => "NVMe",
+            StorageController::Ide if pc => "IDE",
+            StorageController::Sata if pc => "SATA",
+            _ => "virtio",
+        };
         let mut disks: Vec<String> = (0..cfg.disks.len())
-            .map(|n| format!("Disco {kind}: {}", self.describe_disk(cfg, n)))
+            .map(|n| {
+                let disk = self.describe_disk(cfg, n);
+                tr!("Disco {kind}: {disk}", "{kind} disk: {disk}")
+            })
             .collect();
         if let Some(iso) = &cfg.cdrom {
             let iso = iso.file_name().unwrap_or_default().to_string_lossy();
             disks.push(format!("CD/DVD: {iso}"));
         }
         if disks.is_empty() {
-            disks.push("nessuno".into());
+            disks.push(tr!("nessuno", "none"));
         }
-        let card = if windows { "USB (RNDIS)" } else { "virtio" };
+        let card = |n: &NetAdapter| match n.model {
+            _ if windows => "USB (RNDIS)",
+            NicModel::Virtio => "virtio",
+            _ if pc => "Intel PRO/1000",
+            _ => "virtio",
+        };
         let network = cfg
             .network
             .iter()
             .find(|n| n.enabled && n.attachment == NetAttachment::Nat)
-            .map_or("nessuna".into(), |n| format!("{card}, NAT, {}", n.mac));
+            .map_or_else(
+                || tr!("nessuna", "none"),
+                |n| format!("{}, NAT, {}", card(n), n.mac),
+            );
         let firmware = match BootConfig::load(&dir) {
-            Ok(Some(b)) if !b.uefi => "kernel Linux diretto",
-            Ok(_) if cfg.secure_boot => "UEFI, Secure Boot, TPM 2.0",
-            Ok(_) => "UEFI",
-            Err(_) => "configurazione illeggibile",
+            _ if pc && !cfg.firmware.is_uefi() => "BIOS".into(),
+            Ok(Some(b)) if !b.uefi => tr!("kernel Linux diretto", "Linux kernel, directly"),
+            Ok(_) if cfg.secure_boot => "UEFI, Secure Boot, TPM 2.0".into(),
+            Ok(_) => "UEFI".into(),
+            Err(_) => tr!("configurazione illeggibile", "unreadable settings"),
         };
         VmItem {
             name: cfg.name.as_str().into(),
             uuid: cfg.uuid.to_string().into(),
             os: cfg.os_type.as_str().into(),
-            state: if running { "In esecuzione" } else { "Spenta" }.into(),
+            pc,
+            state: if running {
+                tr!("In esecuzione", "Running")
+            } else {
+                tr!("Spenta", "Off")
+            }
+            .into(),
             running,
             cd: cfg.cdrom.is_some(),
             memory: cfg.memory_mb as i32,
@@ -172,16 +205,22 @@ impl State {
             disks: disks.join("\n").into(),
             network: network.into(),
             screen: if windows {
-                "schermo del firmware (ramfb)".to_string()
+                tr!(
+                    "schermo del firmware (ramfb)",
+                    "screen of the firmware (ramfb)"
+                )
             } else {
                 let r = cfg.display.resolution.unwrap_or(Resolution::DEFAULT);
                 format!("virtio-gpu, {r}")
             }
             .into(),
             sound: match (cfg.audio, cfg.audio_input) {
-                (false, _) => "nessuno",
-                (true, false) => "Intel HD Audio",
-                (true, true) => "Intel HD Audio, con microfono",
+                (false, _) => tr!("nessuno", "none"),
+                (true, false) => "Intel HD Audio".into(),
+                (true, true) => tr!(
+                    "Intel HD Audio, con microfono",
+                    "Intel HD Audio, with microphone"
+                ),
             }
             .into(),
             description: cfg.description.as_str().into(),
@@ -201,7 +240,7 @@ impl State {
             .ok()
             .and_then(|i| self.vms.get(i))
             .cloned()
-            .context("nessuna macchina selezionata")
+            .with_context(|| tr!("nessuna macchina selezionata", "no machine selected"))
     }
 
     /// Machines created, deleted, started or stopped outside this manager
@@ -231,7 +270,14 @@ impl State {
             .or_else(|| self.selected(ui).map(|c| c.name.clone()));
         match machine::list(&self.manager) {
             Ok(v) => self.vms = v,
-            Err(e) => status(ui, &format!("Impossibile leggere le macchine: {e}"), true),
+            Err(e) => status(
+                ui,
+                &tr!(
+                    "Impossibile leggere le macchine: {e}",
+                    "Cannot read the machines: {e}"
+                ),
+                true,
+            ),
         }
         self.seen = self.state_of(&self.vms);
         let items: Vec<VmItem> = self.vms.iter().map(|c| self.item(c)).collect();
@@ -288,7 +334,11 @@ impl State {
 
     fn start(&mut self, cfg: &VmConfig, from_cd: bool) -> Result<()> {
         if self.is_running(&cfg.name) {
-            bail!("'{}' è già in esecuzione", cfg.name);
+            bail!(tr!(
+                "'{}' è già in esecuzione",
+                "'{}' is already running",
+                cfg.name
+            ));
         }
         let mut cmd = Command::new(program("cardbox_arm")?);
         cmd.arg("--home").arg(self.manager.home());
@@ -307,7 +357,12 @@ impl State {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .context("impossibile avviare la macchina")?;
+            .with_context(|| {
+                tr!(
+                    "impossibile avviare la macchina",
+                    "cannot start the machine"
+                )
+            })?;
         let console = self.console(&cfg.name);
         {
             let mut c = console.lock().unwrap();
@@ -345,9 +400,12 @@ impl State {
             .map(|(name, st)| {
                 self.running.remove(&name);
                 let msg = match st.code() {
-                    Some(0) => format!("'{name}' si è spenta."),
-                    Some(c) => format!("'{name}' si è spenta (codice {c})."),
-                    None => format!("'{name}' è stata spenta."),
+                    Some(0) => tr!("'{name}' si è spenta.", "'{name}' powered off."),
+                    Some(c) => tr!(
+                        "'{name}' si è spenta (codice {c}).",
+                        "'{name}' powered off (code {c})."
+                    ),
+                    None => tr!("'{name}' è stata spenta.", "'{name}' was powered off."),
                 };
                 self.console(&name)
                     .lock()
@@ -389,24 +447,35 @@ fn status(ui: &AppWindow, msg: &str, error: bool) {
 fn report(ui: &AppWindow, r: Result<String>) {
     match r {
         Ok(msg) => status(ui, &msg, false),
-        Err(e) => status(ui, &format!("Errore: {e:#}"), true),
+        Err(e) => status(ui, &tr!("Errore: {e:#}", "Error: {e:#}"), true),
     }
+}
+
+/// The texts that do not change by themselves with the language.
+fn show_language(ui: &AppWindow) {
+    ui.set_italian(lang::is_italian());
+    let info = tr!(
+        "ARM64, x86 e x64 su Apple Silicon",
+        "ARM64, x86 and x64 on Apple Silicon"
+    );
+    ui.set_host_info(info.into());
 }
 
 fn choose_iso() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Scegli un'immagine ISO per ARM64")
-        .add_filter("Immagini CD/DVD", &["iso"])
-        .add_filter("Tutti i file", &["*"])
+        .set_title(tr!("Scegli un'immagine ISO", "Choose an ISO image"))
+        .add_filter(tr!("Immagini CD/DVD", "CD/DVD images"), &["iso"])
+        .add_filter(tr!("Tutti i file", "All files"), &["*"])
         .pick_file()
 }
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let manager =
-        machine::machines(None).context("impossibile aprire la cartella delle macchine")?;
+    let manager = machine::machines(None).context("cannot open the folder of the machines")?;
+    lang::load(manager.home());
     let ui = AppWindow::new()?;
-    ui.set_host_info("ARM64 su Apple Silicon".into());
+    lang::apply();
+    show_language(&ui);
     form::init(&ui);
     let state = Rc::new(RefCell::new(State {
         manager,
@@ -421,9 +490,16 @@ fn main() -> Result<()> {
     }));
     state.borrow_mut().reload(&ui, None);
     let home = state.borrow().manager.home().display().to_string();
-    status(&ui, &format!("Cartella macchine: {home}"), false);
+    status(
+        &ui,
+        &tr!(
+            "Cartella macchine: {home}",
+            "Folder of the machines: {home}"
+        ),
+        false,
+    );
     if let Err(e) = program("cardbox_arm").and(program("cardbox_arm-window")) {
-        status(&ui, &format!("Attenzione: {e}"), true);
+        status(&ui, &tr!("Attenzione: {e}", "Warning: {e}"), true);
     }
 
     let weak = ui.as_weak();
@@ -460,24 +536,56 @@ fn main() -> Result<()> {
     handler!(
         ui,
         on_create_vm,
-        |st, ui, name: SharedString, windows: bool, memory: i32, cpus: i32, disk_gb: i32| {
-            let new = NewMachine {
-                name: name.trim().into(),
-                windows,
-                memory_mb: memory.max(1) as u32,
-                cpus: cpus.clamp(1, machine::MAX_CPUS as i32) as u8,
-                disk_mb: (disk_gb > 0).then_some(disk_gb as u64 * 1024),
-                iso: st.new_iso.clone(),
-                boot: NewBoot::Uefi(None),
+        |st,
+         ui,
+         name: SharedString,
+         pc: bool,
+         system: i32,
+         memory: i32,
+         cpus: i32,
+         disk_gb: i32| {
+            let name = name.trim().to_string();
+            let memory_mb = memory.max(1) as u32;
+            let cpus = cpus.clamp(1, machine::MAX_CPUS as i32) as u8;
+            let disk_mb = (disk_gb > 0).then_some(disk_gb as u64 * 1024);
+            let iso = st.new_iso.clone();
+            let r = if pc {
+                let last = System::ALL.len() - 1;
+                pc::create(
+                    &st.manager,
+                    &NewPc {
+                        name,
+                        system: System::ALL[(system.max(0) as usize).min(last)],
+                        memory_mb,
+                        cpus,
+                        disk_mb,
+                        iso,
+                    },
+                )
+            } else {
+                machine::create(
+                    &st.manager,
+                    &NewMachine {
+                        name,
+                        windows: system == 1,
+                        memory_mb,
+                        cpus,
+                        disk_mb,
+                        iso,
+                        boot: NewBoot::Uefi(None),
+                    },
+                )
             };
-            let r = machine::create(&st.manager, &new);
             if let Ok(vm) = &r {
                 ui.set_show_new(false);
                 ui.set_new_iso("".into());
                 st.new_iso = None;
                 st.reload(&ui, Some(&vm.name));
             }
-            report(&ui, r.map(|vm| format!("'{}' creata.", vm.name)));
+            report(
+                &ui,
+                r.map(|vm| tr!("'{}' creata.", "'{}' created.", vm.name)),
+            );
         }
     );
 
@@ -489,14 +597,18 @@ fn main() -> Result<()> {
         if let Ok(name) = &r {
             st.reload(&ui, Some(name));
         }
-        report(&ui, r.map(|n| format!("'{n}' avviata.")));
+        report(&ui, r.map(|n| tr!("'{n}' avviata.", "'{n}' started.")));
     });
 
     // Like VirtualBox's "Power off": pulls the plug, whoever started it.
     handler!(ui, on_stop_vm, |st, ui, i: i32| {
         let r = st.selected_index(i).and_then(|cfg| {
             machine::request_stop(&st.manager, &cfg.name)?;
-            Ok(format!("Spegnimento di '{}'...", cfg.name))
+            Ok(tr!(
+                "Spegnimento di '{}'...",
+                "Powering off '{}'...",
+                cfg.name
+            ))
         });
         report(&ui, r);
     });
@@ -505,7 +617,7 @@ fn main() -> Result<()> {
         let r = st.selected_index(i).and_then(|cfg| {
             st.manager.delete(&cfg.name)?;
             st.consoles.remove(&cfg.name);
-            Ok(format!("'{}' eliminata.", cfg.name))
+            Ok(tr!("'{}' eliminata.", "'{}' deleted.", cfg.name))
         });
         ui.set_show_delete(false);
         st.reload(&ui, None);
@@ -521,7 +633,21 @@ fn main() -> Result<()> {
             ui.set_show_clone(false);
             st.reload(&ui, Some(n));
         }
-        report(&ui, r.map(|n| format!("Clone '{n}' creato.")));
+        report(
+            &ui,
+            r.map(|n| tr!("Clone '{n}' creato.", "Clone '{n}' created.")),
+        );
+    });
+
+    handler!(ui, on_choose_language, |st, ui, italian: bool| {
+        let r = lang::choose(st.manager.home(), italian);
+        show_language(&ui);
+        st.reload(&ui, None);
+        report(
+            &ui,
+            r.map(|()| tr!("Lingua: italiano.", "Language: English."))
+                .map_err(Into::into),
+        );
     });
 
     // ---- settings --------------------------------------------------------
@@ -573,7 +699,10 @@ fn main() -> Result<()> {
         let (state, weak) = (state.clone(), weak.clone());
         form.on_add_folder(move || {
             let folder = rfd::FileDialog::new()
-                .set_title("Scegli la cartella da condividere")
+                .set_title(tr!(
+                    "Scegli la cartella da condividere",
+                    "Choose the folder to share"
+                ))
                 .pick_folder();
             let (Some(folder), Some(ui)) = (folder, weak.upgrade()) else {
                 return;
@@ -598,20 +727,29 @@ fn main() -> Result<()> {
     });
     handler!(form, on_save, |st, ui| {
         let r = (|| {
-            let d = st.draft.as_mut().context("nessuna macchina selezionata")?;
+            let d = st
+                .draft
+                .as_mut()
+                .with_context(|| tr!("nessuna macchina selezionata", "no machine selected"))?;
             if st.manager.is_running(d.name()) {
-                bail!("spegni la macchina prima di modificarla");
+                bail!(tr!(
+                    "spegni la macchina prima di modificarla",
+                    "power the machine off before changing it"
+                ));
             }
             d.save(&ui, &st.manager)
         })();
         if let Ok(name) = &r {
             st.reload(&ui, Some(name));
         }
-        report(&ui, r.map(|n| format!("Impostazioni di '{n}' salvate.")));
+        report(
+            &ui,
+            r.map(|n| tr!("Impostazioni di '{n}' salvate.", "Settings of '{n}' saved.")),
+        );
     });
     handler!(form, on_revert, |st, ui| {
         st.on_selected(&ui);
-        status(&ui, "Modifiche annullate.", false);
+        status(&ui, &tr!("Modifiche annullate.", "Changes undone."), false);
     });
 
     handler!(
@@ -620,7 +758,7 @@ fn main() -> Result<()> {
         |st, ui, i: i32, name: SharedString| {
             let r = st.selected_index(i).and_then(|cfg| {
                 let s = st.manager.take_snapshot(&cfg.name, name.trim(), "")?;
-                Ok(format!("Snapshot '{}' creato.", s.name))
+                Ok(tr!("Snapshot '{}' creato.", "Snapshot '{}' taken.", s.name))
             });
             st.reload(&ui, None);
             // The disks are other files now.
@@ -634,9 +772,13 @@ fn main() -> Result<()> {
             let s = cfg
                 .snapshots
                 .get(snap as usize)
-                .context("snapshot non valido")?;
+                .with_context(|| tr!("snapshot non valido", "invalid snapshot"))?;
             st.manager.restore_snapshot(&cfg.name, &s.id.to_string())?;
-            Ok(format!("Snapshot '{}' ripristinato.", s.name))
+            Ok(tr!(
+                "Snapshot '{}' ripristinato.",
+                "Snapshot '{}' restored.",
+                s.name
+            ))
         });
         st.reload(&ui, None);
         st.on_selected(&ui);
@@ -648,9 +790,13 @@ fn main() -> Result<()> {
             let s = cfg
                 .snapshots
                 .get(snap as usize)
-                .context("snapshot non valido")?;
+                .with_context(|| tr!("snapshot non valido", "invalid snapshot"))?;
             st.manager.delete_snapshot(&cfg.name, &s.id.to_string())?;
-            Ok(format!("Snapshot '{}' eliminato.", s.name))
+            Ok(tr!(
+                "Snapshot '{}' eliminato.",
+                "Snapshot '{}' deleted.",
+                s.name
+            ))
         });
         st.reload(&ui, None);
         // The disks are other files now.
@@ -660,11 +806,16 @@ fn main() -> Result<()> {
 
     handler!(ui, on_send_input, |st, ui, i: i32, text: SharedString| {
         let r = st.selected_index(i).and_then(|cfg| {
-            let vm = st
-                .running
-                .get_mut(&cfg.name)
-                .context("la macchina non è in esecuzione")?;
-            let stdin = vm.stdin.as_mut().context("input non disponibile")?;
+            let vm = st.running.get_mut(&cfg.name).with_context(|| {
+                tr!(
+                    "la macchina non è in esecuzione",
+                    "the machine is not running"
+                )
+            })?;
+            let stdin = vm
+                .stdin
+                .as_mut()
+                .with_context(|| tr!("input non disponibile", "input not available"))?;
             stdin.write_all(text.as_bytes())?;
             stdin.flush()?;
             Ok(())
@@ -682,7 +833,14 @@ fn main() -> Result<()> {
         };
         let request = st.manager.show_request_path(&cfg.name);
         if let Err(e) = std::fs::write(&request, b"") {
-            status(&ui, &format!("Impossibile mostrare la finestra: {e}"), true);
+            status(
+                &ui,
+                &tr!(
+                    "Impossibile mostrare la finestra: {e}",
+                    "Cannot show the window: {e}"
+                ),
+                true,
+            );
             return;
         }
         let (weak, home) = (ui.as_weak(), st.manager.home().to_path_buf());
@@ -694,7 +852,10 @@ fn main() -> Result<()> {
             if let (Err(e), Some(ui)) = (opened, weak.upgrade()) {
                 status(
                     &ui,
-                    &format!("Impossibile mostrare la finestra: {e:#}"),
+                    &tr!(
+                        "Impossibile mostrare la finestra: {e:#}",
+                        "Cannot show the window: {e:#}"
+                    ),
                     true,
                 );
             }
@@ -705,7 +866,7 @@ fn main() -> Result<()> {
         let r = st.selected_index(i).and_then(|cfg| {
             let dir = st.manager.vm_dir(&cfg.name);
             Command::new("open").arg(&dir).spawn()?.wait()?;
-            Ok(format!("Aperta {}", dir.display()))
+            Ok(tr!("Aperta {}", "Opened {}", dir.display()))
         });
         report(&ui, r);
     });
@@ -760,4 +921,145 @@ fn main() -> Result<()> {
         let _ = vm.child.wait();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, Rgb8Pixel, SharedPixelBuffer};
+    use std::cell::Cell;
+
+    /// A window without a screen, whose clock the test moves.
+    struct TestPlatform(Rc<MinimalSoftwareWindow>, Rc<Cell<Duration>>);
+
+    impl slint::platform::Platform for TestPlatform {
+        fn create_window_adapter(
+            &self,
+        ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+            Ok(self.0.clone())
+        }
+        fn duration_since_start(&self) -> Duration {
+            self.1.get()
+        }
+    }
+
+    /// The dialog of a new machine. CARDBOX_TEST_SHOTS=folder keeps what it
+    /// draws.
+    #[test]
+    fn a_new_machine_for_x86() {
+        const W: u32 = 900;
+        const H: u32 = 640;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let clock = Rc::new(Cell::new(Duration::ZERO));
+        let platform = TestPlatform(window.clone(), clock.clone());
+        slint::platform::set_platform(Box::new(platform)).unwrap();
+        // The animations of the controls end.
+        let wait = || {
+            clock.set(clock.get() + Duration::from_secs(1));
+            slint::platform::update_timers_and_animations();
+        };
+        let ui = AppWindow::new().unwrap();
+        ui.global::<Form>().set_max_memory(8192);
+        ui.show().unwrap();
+        window.set_size(slint::PhysicalSize::new(W, H));
+        ui.set_show_new(true);
+        let made = Rc::new(RefCell::new(Vec::new()));
+        {
+            let made = made.clone();
+            ui.on_create_vm(move |name, pc, system, memory, cpus, disk| {
+                made.borrow_mut()
+                    .push((name.to_string(), pc, system, memory, cpus, disk));
+            });
+        }
+        let click = |x: f32, y: f32| {
+            let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                window.dispatch_event_with_result(event).unwrap();
+            }
+            slint::platform::update_timers_and_animations();
+        };
+        let draw = |name: &str| {
+            let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(W, H);
+            window.request_redraw();
+            window.draw_if_needed(|r| {
+                r.render(buffer.make_mut_slice(), W as usize);
+            });
+            if let Some(dir) = std::env::var_os("CARDBOX_TEST_SHOTS") {
+                let mut ppm = format!("P6 {W} {H} 255\n").into_bytes();
+                ppm.extend(buffer.as_bytes());
+                std::fs::write(std::path::Path::new(&dir).join(format!("{name}.ppm")), ppm)
+                    .unwrap();
+            }
+            buffer
+        };
+        slint::select_bundled_translation("it").unwrap();
+        ui.set_italian(true);
+        draw("nuova-arm");
+        let key = |text: SharedString| {
+            for event in [
+                WindowEvent::KeyPressed { text: text.clone() },
+                WindowEvent::KeyReleased { text },
+            ] {
+                window.dispatch_event_with_result(event).unwrap();
+            }
+        };
+        click(450.0, 185.0);
+        key("a".into());
+        click(258.0, 222.0);
+        draw("nuova-x86");
+        wait();
+        draw("nuova-x86");
+        // Past the check box to the list of the systems, and its last one.
+        key(slint::platform::Key::Tab.into());
+        key(slint::platform::Key::Tab.into());
+        for _ in 0..4 {
+            key(slint::platform::Key::DownArrow.into());
+        }
+        wait();
+        draw("nuova-windows7");
+        assert!(made.borrow().is_empty());
+        click(626.0, 469.0);
+        let windows7 = ("a".to_string(), true, 4, 2048, 4, 40);
+        assert_eq!(made.borrow_mut().pop(), Some(windows7));
+        assert_eq!(System::ALL[4], System::Windows7);
+        // Without the tick there is no Windows 7: the choice goes back to
+        // the newest one.
+        click(258.0, 202.0);
+        wait();
+        let italian = draw("nuova-windows-arm");
+        slint::select_bundled_translation("en").unwrap();
+        ui.set_italian(false);
+        assert!(italian.as_bytes() != draw("nuova-inglese").as_bytes());
+        click(626.0, 490.0);
+        let arm = ("a".to_string(), false, 1, 4096, 4, 64);
+        assert_eq!(made.borrow_mut().pop(), Some(arm));
+        // The language, at the bottom right.
+        let chosen = Rc::new(Cell::new(None));
+        {
+            let chosen = chosen.clone();
+            ui.on_choose_language(move |italian| chosen.set(Some(italian)));
+        }
+        ui.set_show_new(false);
+        ui.set_selected(0);
+        let vm = VmItem {
+            name: "Win11".into(),
+            os: System::Windows11.os_type().into(),
+            pc: true,
+            state: "Off".into(),
+            ..Default::default()
+        };
+        ui.set_vms(ModelRc::new(VecModel::from(vec![vm])));
+        ui.set_tab(1);
+        draw("impostazioni-inglese");
+        click(W as f32 - 25.0, H as f32 - 13.0);
+        assert_eq!(chosen.take(), Some(false));
+        click(W as f32 - 80.0, H as f32 - 13.0);
+        assert_eq!(chosen.take(), Some(true));
+    }
 }

@@ -3,7 +3,6 @@
 
 use super::ArmScreen;
 use crate::agent::AgentLink;
-use crate::devices::virtio::AgentHandle;
 use crate::remote::{
     AGENT_CONNECTED, AGENT_TO_GUEST, FLAG_ABSOLUTE, MAX_DATA, SCREEN_HEIGHT, SCREEN_WIDTH,
     TOKEN_LEN, VIEWER_FILE,
@@ -18,22 +17,61 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+/// The screen, the keyboard and the pointer of a machine.
+pub trait GuestScreen: Send + Sync {
+    /// Draws the screen as RGB; returns its width and height, or None while
+    /// the guest shows nothing.
+    fn render(&self, rgb: &mut Vec<u8>) -> Option<(usize, usize)>;
+    /// Asks the guest for another size, which it may refuse.
+    fn resize(&self, size: Resolution);
+    /// PC scan codes, set 1.
+    fn push_scancodes(&self, codes: &[u8]);
+    /// See [`ArmScreen::pointer`].
+    fn pointer(&self, x: f64, y: f64, buttons: u8, wheel: i32);
+    /// The guest follows the pointer of the host exactly.
+    fn follows_pointer(&self) -> bool;
+    /// The pointer of the host is now there, but did not move: only for a
+    /// relative mouse.
+    fn warp_to(&self, _x: f64, _y: f64) {}
+}
+
+impl GuestScreen for ArmScreen {
+    fn render(&self, rgb: &mut Vec<u8>) -> Option<(usize, usize)> {
+        self.render(rgb)
+    }
+    fn resize(&self, size: Resolution) {
+        self.resize(size);
+    }
+    fn push_scancodes(&self, codes: &[u8]) {
+        self.push_scancodes(codes);
+    }
+    fn pointer(&self, x: f64, y: f64, buttons: u8, wheel: i32) {
+        self.pointer(x, y, buttons, wheel);
+    }
+    fn follows_pointer(&self) -> bool {
+        self.follows_pointer()
+    }
+}
+
 /// The screen of the machine that runs now (another one after a reset).
-pub type ArmScreens = Arc<Mutex<Option<ArmScreen>>>;
+pub type ArmScreens = Arc<Mutex<Option<Arc<dyn GuestScreen>>>>;
+
+/// Tells the agent in the guest what changed in the [`AgentLink`].
+pub type AgentSync = Arc<dyn Fn() + Send + Sync>;
 
 /// The agent in the guest: what it shares outlives a reset, its port does not.
 #[derive(Clone, Default)]
 pub struct ArmAgent {
     pub link: Arc<AgentLink>,
-    pub port: Arc<Mutex<Option<AgentHandle>>>,
+    pub port: Arc<Mutex<Option<AgentSync>>>,
 }
 
 impl ArmAgent {
     fn sync(&self) {
         if self.link.pending()
-            && let Some(port) = self.port.lock().unwrap().clone()
+            && let Some(sync) = self.port.lock().unwrap().clone()
         {
-            port.sync();
+            sync();
         }
     }
 }
@@ -199,8 +237,13 @@ fn serve(stream: TcpStream, screens: &ArmScreens, agent: &ArmAgent, token: &str)
                     (_, r) => log::warn!("dropped file {}: {r:?}", path.display()),
                 }
             }
-            // Only for a relative mouse.
-            b'W' => drop(read::<16>(&mut r)?),
+            b'W' => {
+                let x = f64::from_le_bytes(read(&mut r)?);
+                let y = f64::from_le_bytes(read(&mut r)?);
+                if let Some(s) = screen {
+                    s.warp_to(x, y);
+                }
+            }
             _ => return Err(io::ErrorKind::InvalidData.into()),
         }
     }

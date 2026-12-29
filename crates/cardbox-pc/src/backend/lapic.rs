@@ -560,7 +560,11 @@ mod tests {
             cpus[from].mmio_write(0x300, &lo.to_le_bytes());
         };
         let got = || [0, 1, 2].map(|i| cpus[i].pending(true));
-        let done = || cpus.iter().for_each(|c| drop(c.mmio_write(0xB0, &[0; 4])));
+        let done = || {
+            for c in &cpus {
+                c.mmio_write(0xB0, &[0; 4]);
+            }
+        };
         send(0, 0, 0x4_0055); // to itself
         assert_eq!(got(), [Some(0x55), None, None]);
         done();

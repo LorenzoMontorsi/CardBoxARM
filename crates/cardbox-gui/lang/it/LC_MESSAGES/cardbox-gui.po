@@ -1,0 +1,292 @@
+# The Italian of the interface: the texts in `ui` are in English.
+msgid ""
+msgstr ""
+"Language: it\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Clone “{}”"
+msgstr "Clona «{}»"
+
+msgid "Delete “{}”?"
+msgstr "Eliminare «{}»?"
+
+msgid "{} copy"
+msgstr "{} copia"
+
+msgid "(not found)"
+msgstr "(non trovata)"
+
+msgid "The machine is on: power it off to change the settings."
+msgstr "La macchina è accesa: spegnila per cambiare le impostazioni."
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Description"
+msgstr "Descrizione"
+
+msgid "Memory (MB)"
+msgstr "Memoria (MB)"
+
+msgid "Processors"
+msgstr "Processori"
+
+msgid "Resolution"
+msgstr "Risoluzione"
+
+msgid "empty"
+msgstr "vuoto"
+
+msgid "Choose ISO…"
+msgstr "Scegli ISO…"
+
+msgid "Eject"
+msgstr "Espelli"
+
+msgid "Disks"
+msgstr "Dischi"
+
+msgid "Disconnect"
+msgstr "Scollega"
+
+msgid "New disk (GB)"
+msgstr "Nuovo disco (GB)"
+
+msgid "Add"
+msgstr "Aggiungi"
+
+msgid "Network and sound"
+msgstr "Rete e audio"
+
+msgid "Network (NAT)"
+msgstr "Rete (NAT)"
+
+msgid "New MAC"
+msgstr "Nuovo MAC"
+
+msgid "Sound card"
+msgstr "Scheda audio"
+
+msgid "The machine can use the microphone of the Mac"
+msgstr "La macchina può usare il microfono del Mac"
+
+msgid "Sharing with the Mac"
+msgstr "Condivisione con il Mac"
+
+msgid "Clipboard"
+msgstr "Appunti"
+
+msgid "Off"
+msgstr "Disattivati"
+
+msgid "From the Mac to the machine"
+msgstr "Dal Mac alla macchina"
+
+msgid "From the machine to the Mac"
+msgstr "Dalla macchina al Mac"
+
+msgid "Both ways"
+msgstr "Nei due sensi"
+
+msgid "Read only"
+msgstr "Sola lettura"
+
+msgid "Remove"
+msgstr "Rimuovi"
+
+msgid "Add folder..."
+msgstr "Aggiungi cartella..."
+
+msgid "The machine needs the Guest Additions: insert their CD above, under “CD/DVD”, start the machine and open the CD. Drop files on the window to send them."
+msgstr "Nella macchina servono le Guest Additions: inserisci il loro CD qui sopra, alla voce «CD/DVD», avvia la macchina e apri il CD. I file si trascinano sulla finestra."
+
+msgid "Undo changes"
+msgstr "Annulla modifiche"
+
+msgid "Save"
+msgstr "Salva"
+
+msgid "Ready"
+msgstr "Pronto"
+
+msgid "New"
+msgstr "Nuova"
+
+msgid "Start"
+msgstr "Avvia"
+
+msgid "Show"
+msgstr "Visualizza"
+
+msgid "Power off"
+msgstr "Spegni"
+
+msgid "Start from CD"
+msgstr "Avvia da CD"
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgid "Clone"
+msgstr "Clona"
+
+msgid "Delete"
+msgstr "Elimina"
+
+msgid "Folder"
+msgstr "Cartella"
+
+msgid "No virtual machines.\nPress “New” to create one."
+msgstr "Nessuna macchina virtuale.\nPremi «Nuova» per crearne una."
+
+msgid "Select a virtual machine"
+msgstr "Seleziona una macchina virtuale"
+
+msgid "Details"
+msgstr "Dettagli"
+
+msgid "General"
+msgstr "Generale"
+
+msgid "State"
+msgstr "Stato"
+
+msgid "Operating system"
+msgstr "Sistema operativo"
+
+msgid "Memory"
+msgstr "Memoria"
+
+msgid "Boot"
+msgstr "Avvio"
+
+msgid "Screen and sound"
+msgstr "Schermo e audio"
+
+msgid "Screen"
+msgstr "Schermo"
+
+msgid "Sound"
+msgstr "Audio"
+
+msgid "Storage"
+msgstr "Archiviazione"
+
+msgid "Devices"
+msgstr "Dispositivi"
+
+msgid "Network"
+msgstr "Rete"
+
+msgid "Card"
+msgstr "Scheda"
+
+msgid "Other"
+msgstr "Altro"
+
+msgid "Snapshots"
+msgstr "Snapshot"
+
+msgid "Power the machine off to take a snapshot"
+msgstr "Spegni la macchina per creare uno snapshot"
+
+msgid "Name of the new snapshot"
+msgstr "Nome del nuovo snapshot"
+
+msgid "Take snapshot"
+msgstr "Crea snapshot"
+
+msgid "Restore"
+msgstr "Ripristina"
+
+msgid "Delete snapshot"
+msgstr "Elimina snapshot"
+
+msgid "(no output: start the machine to see its serial port)"
+msgstr "(nessun output: avvia la macchina per vedere la porta seriale)"
+
+msgid "Text for the serial port (Return to send it)"
+msgstr "Testo da inviare alla porta seriale (Invio per inviare)"
+
+msgid "Send"
+msgstr "Invia"
+
+msgid "New virtual machine"
+msgstr "Nuova macchina virtuale"
+
+msgid "Name (e.g. Debian)"
+msgstr "Nome (es. Debian)"
+
+msgid "The operating system is 32 or 64 bit (x86 or x64)"
+msgstr "Il sistema operativo è a 32 o 64 bit (x86 o x64)"
+
+msgid "ISO image"
+msgstr "Immagine ISO"
+
+msgid "none"
+msgstr "nessuna"
+
+msgid "Choose…"
+msgstr "Scegli…"
+
+msgid "Disk (GB, 0 = none)"
+msgstr "Disco (GB, 0 = nessuno)"
+
+msgid "With UEFI, Secure Boot and TPM 2.0. It needs the ISO of Windows 11 for PCs (x64)."
+msgstr "Con UEFI, Secure Boot e TPM 2.0. Serve l'ISO di Windows 11 per PC (x64)."
+
+msgid "It needs an ISO for PCs: 32 and 64 bit ones both work."
+msgstr "Serve un'ISO per PC, a 32 o 64 bit: vanno bene tutte e due."
+
+msgid "With UEFI, Secure Boot, TPM 2.0 and devices that Windows already knows. It needs the ISO of Windows 11 for ARM."
+msgstr "Con UEFI, Secure Boot, TPM 2.0 e dispositivi che Windows conosce già. Serve l'ISO di Windows 11 per ARM."
+
+msgid "With UEFI and virtio devices. It needs an ISO for ARM64 (aarch64), not for PCs."
+msgstr "Con UEFI e dispositivi virtio. Serve un'ISO per ARM64 (aarch64), non per PC."
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Create"
+msgstr "Crea"
+
+msgid "x86 and x64 machines are translated, so they will be slower than ARM ones."
+msgstr "Le macchine x86 o x64 sono tradotte, quindi risulteranno più lente rispetto a quelle ARM."
+
+msgid "This makes a full copy, with a new UUID and copies of the disks."
+msgstr "Verrà creata una copia completa con nuovi UUID e dischi copiati."
+
+msgid "The folder of the machine, its disks and its snapshots will be deleted for good. Disks connected from other folders are left alone."
+msgstr "La cartella della macchina, i suoi dischi e gli snapshot verranno eliminati definitivamente. I dischi collegati da altre cartelle non vengono toccati."
+
+msgid "Send keys"
+msgstr "Invia tasti"
+
+msgid "Leave full screen  (right Ctrl + F)"
+msgstr "Esci da schermo intero  (Ctrl destro + F)"
+
+msgid "Full screen  (right Ctrl + F)"
+msgstr "Schermo intero  (Ctrl destro + F)"
+
+msgid "Full screen"
+msgstr "Schermo intero"
+
+msgid "Right Ctrl releases the mouse"
+msgstr "Ctrl destro per rilasciare il mouse"
+
+msgid "Ctrl + Alt + Del"
+msgstr "Ctrl + Alt + Canc"
+
+msgid "Windows key"
+msgstr "Tasto Windows"
+
+msgid "Print Screen"
+msgstr "Stamp"
+
+msgid "Power off now"
+msgstr "Spegni subito"
+
+msgid "Like pulling the plug: work can be lost"
+msgstr "Come staccare la spina: si può perdere lavoro"

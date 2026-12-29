@@ -481,7 +481,7 @@ fn modern_net_header() {
 
 #[test]
 fn serial_port_of_the_agent() {
-    use crate::agent::tests::{message, messages, words};
+    use agent_messages::{message, messages, words};
     use cardbox_core::ClipboardMode;
 
     const CONTROL_RX: u32 = 2;
@@ -577,7 +577,7 @@ fn serial_port_of_the_agent() {
 
 #[test]
 fn a_file_goes_to_the_guest_through_the_port() {
-    use crate::agent::tests::{message, messages, words};
+    use agent_messages::{message, messages, words};
     use cardbox_core::ClipboardMode;
 
     const CONTROL_TX: u32 = 3;
@@ -871,4 +871,45 @@ fn fs_serves_requests() {
     look(&mut dev);
     mem.read(answer, &mut head);
     assert_eq!(head[16], 3);
+}
+
+/// What the agent in the guest would send and receive (see `agent.rs` of
+/// cardbox-vmm).
+mod agent_messages {
+    const HEADER: usize = 20;
+
+    fn word(b: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    }
+
+    pub fn words(w: &[u32]) -> Vec<u8> {
+        w.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// A message, in chunks.
+    pub fn message(kind: u32, data: &[u8]) -> Vec<u8> {
+        let mut m = words(&[1, kind, 0, 0, data.len() as u32]);
+        m.extend(data);
+        m.chunks(2048)
+            .flat_map(|c| [words(&[1, c.len() as u32]), c.to_vec()].concat())
+            .collect()
+    }
+
+    /// Puts chunks back together: (kind, data) of each message.
+    pub fn messages(mut b: &[u8]) -> Vec<(u32, Vec<u8>)> {
+        let mut all = Vec::new();
+        while !b.is_empty() {
+            let n = word(b, 4) as usize;
+            all.extend_from_slice(&b[8..8 + n]);
+            b = &b[8 + n..];
+        }
+        let mut found = Vec::new();
+        let mut m = &all[..];
+        while !m.is_empty() {
+            let end = HEADER + word(m, 16) as usize;
+            found.push((word(m, 4), m[HEADER..end].to_vec()));
+            m = &m[end..];
+        }
+        found
+    }
 }

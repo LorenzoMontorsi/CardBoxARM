@@ -4,18 +4,21 @@ use crate::terminal::{ESCAPE, RawMode};
 use anyhow::{Context, Result, bail};
 use cardbox_arm::boot::{BootConfig, DEFAULT_CMDLINE};
 use cardbox_arm::machine::{
-    self, NewBoot, NewMachine, STOP_REQUEST, WINDOWS, find, find_iso, request_stop,
+    self, NewBoot, NewMachine, STOP_REQUEST, WINDOWS, find, find_iso, get, request_stop,
 };
-use cardbox_core::{ClipboardMode, NetAttachment, Resolution, VmConfig, VmManager};
-use cardbox_vmm::machine_arm::viewer::{ArmAgent, ArmScreens, ArmViewer};
+use cardbox_arm::pc::{self, NewPc, System};
+use cardbox_core::{ClipboardMode, NetAttachment, Resolution, VmConfig, VmLock, VmManager};
+use cardbox_pc::screen::PcScreen;
+use cardbox_pc::{Machine, MachineOptions, StopReason};
+use cardbox_vmm::machine_arm::viewer::{AgentSync, ArmAgent, ArmScreens, ArmViewer, GuestScreen};
 use cardbox_vmm::machine_arm::{
-    ArmAudio, ArmBoot, ArmConfig, ArmDevices, ArmDisk, ArmMachine, ArmSerialInput, ArmStop,
-    ArmStopHandle, MAX_CPUS,
+    ArmAudio, ArmBoot, ArmConfig, ArmDevices, ArmDisk, ArmMachine, ArmStop, MAX_CPUS,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,7 +28,7 @@ const POLL: Duration = Duration::from_millis(200);
 #[command(
     name = "cardbox_arm",
     version,
-    about = "CardBox: ARM64 virtual machines on Apple Silicon"
+    about = "CardBox: ARM64 virtual machines on Apple Silicon, and x86 and x64 ones, translated"
 )]
 struct Cli {
     /// Folder holding the machines (default: ~/CardBox ARM VMs).
@@ -40,7 +43,7 @@ enum Command {
     /// List the machines.
     List,
     /// Create a machine. It boots from its disks through UEFI, or directly a
-    /// Linux kernel with --kernel.
+    /// Linux kernel with --kernel. With --x86 it is for a system of PCs.
     Create {
         name: String,
         /// Memory in MB.
@@ -58,6 +61,11 @@ enum Command {
         /// that Windows has drivers for, and it has Secure Boot and a TPM.
         #[arg(long, conflicts_with = "kernel")]
         windows: bool,
+        /// The system is for the processors of PCs, of 32 or 64 bits (x86 or
+        /// x64): they are translated, so the machine is slower than one for
+        /// ARM.
+        #[arg(long, value_name = "SYSTEM", conflicts_with_all = ["windows", "kernel", "firmware"])]
+        x86: Option<X86>,
         /// Folder with other UEFI firmware than the included one:
         /// AAVMF_CODE.fd and AAVMF_VARS.fd, as in Debian's package
         /// qemu-efi-aarch64. They are copied.
@@ -126,6 +134,27 @@ enum Command {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum X86 {
+    Linux,
+    Windows7,
+    Windows8,
+    Windows10,
+    Windows11,
+}
+
+impl From<X86> for System {
+    fn from(x: X86) -> Self {
+        match x {
+            X86::Linux => System::Linux,
+            X86::Windows7 => System::Windows7,
+            X86::Windows8 => System::Windows8,
+            X86::Windows10 => System::Windows10,
+            X86::Windows11 => System::Windows11,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Clipboard {
     Off,
     ToGuest,
@@ -145,8 +174,8 @@ pub fn run() -> Result<()> {
                     "off"
                 };
                 println!(
-                    "{:<24} {:>6} MB  {} CPU  {state}",
-                    vm.name, vm.memory_mb, vm.cpus
+                    "{:<24} {:<20} {:>6} MB  {} CPU  {state}",
+                    vm.name, vm.os_type, vm.memory_mb, vm.cpus
                 );
             }
             Ok(())
@@ -158,11 +187,29 @@ pub fn run() -> Result<()> {
             disk_size,
             iso,
             windows,
+            x86,
             firmware,
             kernel,
             initrd,
             cmdline,
         } => {
+            let created = |vm: VmConfig| {
+                println!(
+                    "Machine '{0}' created. Start it with: cardbox_arm start \"{0}\"",
+                    vm.name
+                );
+            };
+            if let Some(system) = x86 {
+                let new = NewPc {
+                    name,
+                    system: system.into(),
+                    memory_mb: memory,
+                    cpus,
+                    disk_mb: disk_size,
+                    iso,
+                };
+                return pc::create(&m, &new).map(created);
+            }
             let boot = match kernel {
                 Some(kernel) => NewBoot::Linux {
                     kernel,
@@ -180,12 +227,7 @@ pub fn run() -> Result<()> {
                 iso,
                 boot,
             };
-            let vm = machine::create(&m, &new)?;
-            println!(
-                "Machine '{0}' created. Start it with: cardbox_arm start \"{0}\"",
-                vm.name
-            );
-            Ok(())
+            machine::create(&m, &new).map(created)
         }
         Command::Boot {
             vm,
@@ -210,7 +252,7 @@ pub fn run() -> Result<()> {
         Command::Cdrom {
             vm, iso, additions, ..
         } => {
-            let (mut vm, _) = find(&m, &vm)?;
+            let mut vm = get(&m, &vm)?;
             let _lock = m.lock(&vm.name)?;
             vm.cdrom = iso.as_deref().map(find_iso).transpose()?;
             if additions {
@@ -224,7 +266,7 @@ pub fn run() -> Result<()> {
             read_only,
             remove,
         } => {
-            let (mut vm, _) = find(&m, &vm)?;
+            let mut vm = get(&m, &vm)?;
             if folder.is_some() || remove.is_some() {
                 let _lock = m.lock(&vm.name)?;
                 if let Some(folder) = folder {
@@ -249,7 +291,7 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Command::Clipboard { vm, mode } => {
-            let (mut vm, _) = find(&m, &vm)?;
+            let mut vm = get(&m, &vm)?;
             let _lock = m.lock(&vm.name)?;
             vm.clipboard = match mode {
                 Clipboard::Off => ClipboardMode::Disabled,
@@ -261,7 +303,7 @@ pub fn run() -> Result<()> {
         }
         Command::Start { vm, from_cdrom } => start(&m, &vm, from_cdrom),
         Command::View { vm } => {
-            let (vm, _) = find(&m, &vm)?;
+            let vm = get(&m, &vm)?;
             if !m.is_running(&vm.name) {
                 bail!("'{}' is not running", vm.name);
             }
@@ -275,7 +317,7 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Command::Stop { vm } => {
-            let (vm, _) = find(&m, &vm)?;
+            let vm = get(&m, &vm)?;
             request_stop(&m, &vm.name)?;
             let start = Instant::now();
             while m.is_running(&vm.name) {
@@ -288,7 +330,7 @@ pub fn run() -> Result<()> {
         }
         Command::Clone { vm, name } => machine::clone(&m, &vm, &name).map(drop),
         Command::Delete { vm } => {
-            let (vm, _) = find(&m, &vm)?;
+            let vm = get(&m, &vm)?;
             Ok(m.delete(&vm.name)?)
         }
     }
@@ -336,86 +378,175 @@ fn arm_config(m: &VmManager, vm: &VmConfig, boot: &BootConfig) -> Result<ArmConf
 }
 
 /// The machine now running; another one takes its place at each reset.
-type Current = Arc<Mutex<Option<(ArmSerialInput, ArmStopHandle)>>>;
+struct Current {
+    /// To its serial port.
+    send: Box<dyn Fn(&[u8]) + Send>,
+    stop: Box<dyn Fn() + Send>,
+}
+
+/// What a machine shares with the terminal and with its window.
+struct Session<'a> {
+    name: &'a str,
+    request: PathBuf,
+    screens: ArmScreens,
+    agent: ArmAgent,
+    current: Arc<Mutex<Option<Current>>>,
+    /// Asked for while no machine was there to stop, too.
+    stopped: Arc<AtomicBool>,
+    raw: Option<RawMode>,
+    _viewer: ArmViewer,
+    _lock: VmLock,
+}
+
+impl<'a> Session<'a> {
+    fn new(m: &VmManager, vm: &'a VmConfig) -> Result<Self> {
+        let lock = m.lock(&vm.name)?;
+        let dir = m.vm_dir(&vm.name);
+        let request = dir.join(STOP_REQUEST);
+        // Left by a request that came too late.
+        let _ = fs::remove_file(&request);
+        let screens = ArmScreens::default();
+        let agent = ArmAgent::default();
+        agent.link.set_mode(vm.clipboard);
+        let viewer = ArmViewer::start(&dir, screens.clone(), agent.clone())
+            .context("cannot publish the screen")?;
+        Ok(Session {
+            name: &vm.name,
+            request,
+            screens,
+            agent,
+            current: Arc::default(),
+            stopped: Arc::default(),
+            raw: None,
+            _viewer: viewer,
+            _lock: lock,
+        })
+    }
+
+    /// A machine is about to run.
+    fn runs(&mut self, screen: Option<Arc<dyn GuestScreen>>, agent: Option<AgentSync>, c: Current) {
+        *self.screens.lock().unwrap() = screen;
+        *self.agent.port.lock().unwrap() = agent;
+        if self.current.lock().unwrap().replace(c).is_some() {
+            return;
+        }
+        eprintln!(
+            "[cardbox_arm] '{}' is running; Ctrl-] powers it off",
+            self.name
+        );
+        self.raw = RawMode::enter();
+        let stop = {
+            let (current, stopped) = (self.current.clone(), self.stopped.clone());
+            move || {
+                stopped.store(true, Ordering::SeqCst);
+                if let Some(c) = &*current.lock().unwrap() {
+                    (c.stop)();
+                }
+            }
+        };
+        spawn_keyboard(self.current.clone(), stop.clone());
+        let request = self.request.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(POLL);
+                if fs::remove_file(&request).is_ok() {
+                    stop();
+                }
+            }
+        });
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    fn ended(self, by_guest: bool) {
+        drop(self.raw);
+        let how = if by_guest { " by the guest" } else { "" };
+        eprintln!("\n[cardbox_arm] '{}' powered off{how}", self.name);
+    }
+}
 
 fn start(m: &VmManager, name: &str, from_cdrom: bool) -> Result<()> {
+    let vm = get(m, name)?;
+    if pc::is_pc(&vm) {
+        return start_pc(m, vm, from_cdrom);
+    }
     let (vm, boot) = find(m, name)?;
     if from_cdrom && !(boot.uefi && vm.cdrom.is_some()) {
         bail!("'{}' has no ISO to boot through UEFI", vm.name);
     }
-    let _lock = m.lock(&vm.name)?;
-    let request = m.vm_dir(&vm.name).join(STOP_REQUEST);
-    // Left by a request that came too late.
-    let _ = fs::remove_file(&request);
+    let mut session = Session::new(m, &vm)?;
     let mut config = arm_config(m, &vm, &boot)?;
-    let screens = ArmScreens::default();
-    let agent = ArmAgent::default();
-    agent.link.set_mode(vm.clipboard);
-    config.agent = vm.guest_agent.then(|| agent.link.clone());
-    let _viewer = ArmViewer::start(&m.vm_dir(&vm.name), screens.clone(), agent.clone())
-        .context("cannot publish the screen")?;
+    config.agent = vm.guest_agent.then(|| session.agent.link.clone());
     if from_cdrom && let ArmBoot::Uefi { order, .. } = &mut config.boot {
         order.rotate_right(1);
     }
-
-    let current: Current = Arc::default();
-    let stop = {
-        let current = current.clone();
-        move || {
-            if let Some((_, handle)) = &*current.lock().unwrap() {
-                handle.stop();
-            }
-        }
-    };
-    let mut raw = None;
-    let result = loop {
-        let machine = match ArmMachine::new(&config, Box::new(std::io::stdout())) {
-            Ok(machine) => machine,
-            Err(e) => break Err(e),
-        };
-        *screens.lock().unwrap() = machine.screen();
-        *agent.port.lock().unwrap() = machine.agent();
-        let first = current
-            .lock()
-            .unwrap()
-            .replace((machine.serial_input(), machine.stop_handle()))
-            .is_none();
-        if first {
-            eprintln!(
-                "[cardbox_arm] '{}' is running; Ctrl-] powers it off",
-                vm.name
-            );
-            raw = RawMode::enter();
-            spawn_keyboard(current.clone(), stop.clone());
-            let (request, stop) = (request.clone(), stop.clone());
-            std::thread::spawn(move || {
-                loop {
-                    std::thread::sleep(POLL);
-                    if fs::remove_file(&request).is_ok() {
-                        stop();
-                    }
-                }
-            });
-        }
-        match machine.run() {
-            Ok(ArmStop::Reset) => {
+    loop {
+        let machine = ArmMachine::new(&config, Box::new(std::io::stdout()))?;
+        let (input, handle) = (machine.serial_input(), machine.stop_handle());
+        session.runs(
+            machine.screen().map(|s| Arc::new(s) as _),
+            machine.agent().map(|a| Arc::new(move || a.sync()) as _),
+            Current {
+                send: Box::new(move |keys| input.send(keys)),
+                stop: Box::new(move || handle.stop()),
+            },
+        );
+        match machine.run()? {
+            ArmStop::Reset if !session.stopped() => {
                 if let ArmBoot::Uefi { order, .. } = &mut config.boot {
                     order.sort();
                 }
             }
-            r => break r,
+            r => {
+                session.ended(matches!(r, ArmStop::PowerOff));
+                return Ok(());
+            }
         }
-    };
-    drop(raw);
-    let how = match result? {
-        ArmStop::PowerOff => "powered off by the guest",
-        _ => "powered off",
-    };
-    eprintln!("\n[cardbox_arm] '{}' {how}", vm.name);
-    Ok(())
+    }
 }
 
-fn spawn_keyboard(current: Current, stop: impl Fn() + Send + 'static) {
+/// A machine whose processors are translated.
+fn start_pc(m: &VmManager, mut vm: VmConfig, from_cdrom: bool) -> Result<()> {
+    if from_cdrom && vm.cdrom.is_none() {
+        bail!("'{}' has no ISO to boot", vm.name);
+    }
+    vm.boot_order = pc::order(from_cdrom);
+    let definition = vm.clone();
+    let mut session = Session::new(m, &definition)?;
+    let audio = vm.audio.then(crate::host_audio::start);
+    loop {
+        let mut options = MachineOptions::new(Box::new(std::io::stdout()));
+        options.agent = session.agent.link.clone();
+        if let Some(audio) = &audio {
+            options.audio = audio.clone();
+        }
+        let input = options.serial_in.clone();
+        let mut machine = Machine::from_config(m, &vm, options)?;
+        let handle = machine.stop_handle();
+        session.runs(
+            Some(Arc::new(PcScreen::new(&machine))),
+            machine.agent().map(|a| Arc::new(move || a.sync()) as _),
+            Current {
+                send: Box::new(move |keys| input.lock().unwrap().extend(keys)),
+                stop: Box::new(move || handle.power_off()),
+            },
+        );
+        match machine.run()?.reason {
+            StopReason::Reset if !session.stopped() => vm.boot_order = pc::order(false),
+            StopReason::TripleFault => {
+                bail!("the system of '{}' crashed (triple fault)", vm.name)
+            }
+            r => {
+                session.ended(r == StopReason::GuestPowerOff);
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn spawn_keyboard(current: Arc<Mutex<Option<Current>>>, stop: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
         let mut keys = [0; 256];
@@ -423,8 +554,8 @@ fn spawn_keyboard(current: Current, stop: impl Fn() + Send + 'static) {
             // Only a key: piped input may contain any byte.
             if terminal && keys[..n].contains(&ESCAPE) {
                 stop();
-            } else if let Some((input, _)) = &*current.lock().unwrap() {
-                input.send(&keys[..n]);
+            } else if let Some(c) = &*current.lock().unwrap() {
+                (c.send)(&keys[..n]);
             }
         }
     });

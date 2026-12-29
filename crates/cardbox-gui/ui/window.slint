@@ -220,9 +220,9 @@ export component VmWindow inherits Window {
     property <bool> at-edge;
     property <bool> pointer-away: true;
     property <bool> bar-hovered: bar-area.has-hover || b-keys.hovered || b-full.hovered || b-power.hovered;
-    property <string> tip: b-keys.hovered ? "Invia tasti"
-        : b-full.hovered ? (root.full-screen ? "Esci da schermo intero  (Ctrl destro + F)" : "Schermo intero  (Ctrl destro + F)")
-        : b-power.hovered ? "Spegni" : "";
+    property <string> tip: b-keys.hovered ? @tr("Send keys")
+        : b-full.hovered ? (root.full-screen ? @tr("Leave full screen  (right Ctrl + F)") : @tr("Full screen  (right Ctrl + F)"))
+        : b-power.hovered ? @tr("Power off") : "";
     property <length> tip-x: b-keys.hovered ? b-keys.x + b-keys.width / 2
         : b-full.hovered ? b-full.x + b-full.width / 2 : b-power.x + b-power.width / 2;
     property <bool> tip-shown;
@@ -330,7 +330,7 @@ export component VmWindow inherits Window {
                 border-radius: self.height / 2;
                 background: #000000c0;
                 hint-text := Text {
-                    text: "Ctrl destro per rilasciare il mouse";
+                    text: @tr("Right Ctrl releases the mouse");
                     color: #f0f0f0;
                     font-size: 13px;
                 }
@@ -390,7 +390,7 @@ export component VmWindow inherits Window {
             spacing: 2px;
             b-keys := BarButton {
                 icon: Icons.keyboard;
-                label: "Invia tasti";
+                label: @tr("Send keys");
                 menu: true;
                 active: root.menu == 2;
                 enabled: root.running;
@@ -398,13 +398,13 @@ export component VmWindow inherits Window {
             }
             b-full := BarButton {
                 icon: root.full-screen ? Icons.shrink : Icons.expand;
-                label: "Schermo intero";
+                label: @tr("Full screen");
                 clicked => { root.set-full(!root.full-screen); }
             }
             Separator { }
             b-power := BarButton {
                 icon: Icons.power;
-                label: "Spegni";
+                label: @tr("Power off");
                 menu: true;
                 active: root.menu == 1;
                 enabled: root.running;
@@ -419,11 +419,11 @@ export component VmWindow inherits Window {
         rest-y: pill.y + pill.height + 8px;
         width: 200px;
         x: max(8px, min(parent.width - self.width - 8px, pill.x + b-keys.x + b-keys.width / 2 - self.width / 2));
-        MenuRow { text: "Ctrl + Alt + Canc"; clicked => { root.send(0); } }
+        MenuRow { text: @tr("Ctrl + Alt + Del"); clicked => { root.send(0); } }
         MenuRow { text: "Alt + Tab"; clicked => { root.send(1); } }
         MenuRow { text: "Alt + F4"; clicked => { root.send(2); } }
-        MenuRow { text: "Tasto Windows"; clicked => { root.send(3); } }
-        MenuRow { text: "Stamp"; clicked => { root.send(4); } }
+        MenuRow { text: @tr("Windows key"); clicked => { root.send(3); } }
+        MenuRow { text: @tr("Print Screen"); clicked => { root.send(4); } }
     }
     Popover {
         open: root.menu == 1;
@@ -432,8 +432,8 @@ export component VmWindow inherits Window {
         x: max(8px, min(parent.width - self.width - 8px, pill.x + b-power.x + b-power.width / 2 - self.width / 2));
         MenuRow {
             icon: Icons.plug;
-            text: "Spegni subito";
-            hint: "Come staccare la spina: si può perdere lavoro";
+            text: @tr("Power off now");
+            hint: @tr("Like pulling the plug: work can be lost");
             tint: Theme.danger;
             clicked => {
                 root.menu = 0;

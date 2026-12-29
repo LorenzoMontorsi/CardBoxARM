@@ -1,36 +1,26 @@
-//! CardBox virtual machine monitor.
+//! The PC of CardBox ARM: a machine whose x86 and x64 processors are
+//! translated to ARM64 while they run.
 //!
-//! A [`Machine`] owns guest RAM, an I/O port bus with emulated devices
-//! (16550 UART, ATA PIO disk controller, debug exit port) and one virtual
-//! CPU provided by a backend:
-//!
-//! | host                | backend                                   |
-//! |---------------------|-------------------------------------------|
-//! | Windows             | WHP (Windows Hypervisor Platform)         |
-//! | Linux               | KVM                                       |
-//! | every platform      | portable x86 real-mode interpreter        |
-//!
-//! With hardware acceleration the machine boots like a PC: SeaBIOS starts
-//! from the reset vector and boots from disk or CD-ROM.
+//! A [`Machine`] owns guest RAM, a bus with the emulated devices of a PC and
+//! one or more virtual processors (`backend::interp`). SeaBIOS or UEFI
+//! firmware starts from the reset vector and boots from disk or CD-ROM.
 
 pub mod acpi;
-pub mod agent;
-pub mod audio;
 pub mod backend;
 pub mod cpu;
 pub mod demo;
 pub mod devices;
-pub mod error;
 pub mod firmware;
-pub mod host;
 pub mod machine;
 pub mod memory;
 pub mod net;
-pub mod remote;
+pub mod screen;
 mod share;
 pub mod smbios;
-pub mod state;
 mod varstore;
+
+// The same as in the machines for ARM.
+pub use cardbox_vmm::{agent, audio, error, host, load_fields, save_fields, state};
 
 pub use agent::AgentLink;
 pub use backend::{Kicker, hardware_backend_status};

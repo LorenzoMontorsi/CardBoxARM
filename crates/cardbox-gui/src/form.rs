@@ -1,6 +1,7 @@
 //! The settings page: a copy of the definition of the selected machine that
 //! the page edits and "Salva" writes back.
 
+use crate::lang::tr;
 use crate::{AppWindow, FolderItem, Form};
 use anyhow::{Result, bail};
 use cardbox_arm::machine;
@@ -180,17 +181,28 @@ impl Draft {
         c.audio_input = f.get_microphone();
         c.clipboard = CLIPBOARD[f.get_clipboard().clamp(0, 3) as usize];
         if let Some(iso) = c.cdrom.as_ref().filter(|p| !p.is_file()) {
-            bail!("file ISO non trovato: {}", iso.display());
+            bail!(tr!(
+                "file ISO non trovato: {}",
+                "ISO file not found: {}",
+                iso.display()
+            ));
         }
         // Snapshots replace the files of the disks: a form filled before one
         // must not bring the old ones back.
         let ids = |c: &VmConfig| c.snapshots.iter().map(|s| s.id).collect::<Vec<_>>();
         if ids(&m.get(&c.name)?) != ids(&c) {
-            bail!("gli snapshot sono cambiati: annulla le modifiche e rifalle");
+            bail!(tr!(
+                "gli snapshot sono cambiati: annulla le modifiche e rifalle",
+                "the snapshots have changed: undo the changes and make them again"
+            ));
         }
         let mut disks = c.disks.iter().map(|d| m.resolve_disk(&c, &d.path));
         if let Some(disk) = disks.find(|p| !p.exists()) {
-            bail!("disco non trovato: {}", disk.display());
+            bail!(tr!(
+                "disco non trovato: {}",
+                "disk not found: {}",
+                disk.display()
+            ));
         }
         m.save(&c)?;
         // A disk made and disconnected before saving is of no use.

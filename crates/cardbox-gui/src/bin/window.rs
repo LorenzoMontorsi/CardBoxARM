@@ -9,6 +9,7 @@ use cardbox_arm::machine;
 use cardbox_core::Resolution;
 use cardbox_vmm::remote::{AgentClient, SCREEN_HEIGHT, SCREEN_WIDTH, ViewerClient};
 use clipboard::Exchange;
+use lang::tr;
 use physical_keys::PhysicalKeys;
 use slint::winit_030::winit::event::{ElementState, WindowEvent};
 use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
@@ -25,6 +26,8 @@ use std::time::{Duration, Instant};
 mod bmp;
 #[path = "../clipboard.rs"]
 mod clipboard;
+#[path = "../lang.rs"]
+mod lang;
 #[path = "../physical_keys.rs"]
 mod physical_keys;
 
@@ -318,16 +321,18 @@ fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let (home, name) = parse_args()?;
     let manager = machine::machines(home)?;
-    let (cfg, _) = machine::find(&manager, &name)?;
+    lang::load(manager.home());
+    let cfg = machine::get(&manager, &name)?;
     let client = ViewerClient::connect(&manager.vm_dir(&cfg.name), Duration::from_millis(16))
-        .with_context(|| format!("'{}' non è in esecuzione", cfg.name))?;
+        .with_context(|| tr!("'{}' non è in esecuzione", "'{}' is not running", cfg.name))?;
 
     let exchange = Exchange::start(AgentClient::connect(&manager.vm_dir(&cfg.name))?);
 
     let ui = VmWindow::new()?;
+    lang::apply();
     ui.set_vm_name(cfg.name.as_str().into());
     ui.set_info(cfg.os_type.as_str().into());
-    ui.set_message("Avvio in corso...".into());
+    ui.set_message(tr!("Avvio in corso...", "Starting...").into());
 
     // Keys go to the guest as physical keys, before Slint sees them; the
     // text of the key is the fallback for those without a scan code.
@@ -456,6 +461,7 @@ fn main() -> Result<()> {
             }
         });
     }
+    let home = manager.home().to_path_buf();
     // Shown for a few seconds.
     let notice = Rc::new(RefCell::new(None::<(String, Instant)>));
     // The manager's "Visualizza": come to the front when asked.
@@ -465,7 +471,10 @@ fn main() -> Result<()> {
         let (notice, name) = (notice.clone(), cfg.name.clone());
         ui.on_power_off(move || {
             if let Err(e) = machine::request_stop(&manager, &name) {
-                *notice.borrow_mut() = Some((format!("Impossibile spegnere: {e}"), Instant::now()));
+                *notice.borrow_mut() = Some((
+                    tr!("Impossibile spegnere: {e}", "Cannot power off: {e}"),
+                    Instant::now(),
+                ));
             }
         });
     }
@@ -484,6 +493,9 @@ fn main() -> Result<()> {
         timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
             let Some(ui) = weak.upgrade() else { return };
             ticks = ticks.wrapping_add(1);
+            if ticks % 64 == 0 {
+                lang::follow(&home);
+            }
             if ticks % 16 == 0 && std::fs::remove_file(&show_request).is_ok() {
                 let _ = ui.window().show();
                 ui.window().with_winit_window(|w| {
@@ -505,7 +517,7 @@ fn main() -> Result<()> {
             ui.set_hide_pointer(s.absolute);
             if s.closed {
                 ui.set_running(false);
-                ui.set_message("La macchina si è spenta.".into());
+                ui.set_message(tr!("La macchina si è spenta.", "The machine powered off.").into());
                 let at =
                     *closing_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(1500));
                 if Instant::now() >= at {
@@ -633,7 +645,8 @@ mod tests {
         }))
         .unwrap();
         let ui = VmWindow::new().unwrap();
-        ui.set_info("WHP · UEFI".into());
+        slint::select_bundled_translation("it").unwrap();
+        ui.set_info("Windows 11 (x64)".into());
         ui.show().unwrap();
         window.set_size(slint::PhysicalSize::new(W, H));
 
@@ -721,9 +734,16 @@ mod tests {
         assert!(!drawn(&draw("keys-closed"), 90..450));
         click(power, 22.0);
         assert!(drawn(&draw("power"), 60..200));
+        // An open window changes language at once.
+        let italian = draw("power");
+        slint::select_bundled_translation("en").unwrap();
+        assert!(italian != draw("power-english"));
         click(100.0, 400.0);
         assert!(called().is_empty());
         assert!(!drawn(&draw("power-closed"), 90..450));
+        click(keys, 22.0);
+        draw("keys-english");
+        click(100.0, 400.0);
         click(power, 22.0);
         click(power, 75.0);
         assert_eq!(called(), ["power off"]);

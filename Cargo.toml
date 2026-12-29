@@ -11,6 +11,7 @@ repository = "https://github.com/LorenzoMontorsi/CardBoxARM"
 [workspace.dependencies]
 cardbox-additions = { version = "0.2.0", path = "crates/cardbox-additions" }
 cardbox-core = { version = "0.2.0", path = "crates/cardbox-core" }
+cardbox-pc = { version = "0.2.0", path = "crates/cardbox-pc" }
 cardbox-tpm = { version = "0.2.0", path = "crates/cardbox-tpm" }
 cardbox-arm = { version = "0.2.0", path = "crates/cardbox-arm" }
 cardbox-vmm = { version = "0.2.0", path = "crates/cardbox-vmm" }

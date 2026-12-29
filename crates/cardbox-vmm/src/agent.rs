@@ -217,7 +217,7 @@ struct FileSend {
 }
 
 /// The conversation with the agent: bytes in, bytes out.
-pub(crate) struct Agent {
+pub struct Agent {
     link: Arc<AgentLink>,
     /// Bytes of an incomplete chunk.
     input: Vec<u8>,
