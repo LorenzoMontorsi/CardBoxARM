@@ -1,4 +1,5 @@
-//! Lists the files of `guest-additions/` for `include_bytes!`.
+//! Lists the files of `guest-additions/` (ARM64 systems) and
+//! `guest-additions-pc/` (x86 and x64) for `include_bytes!`.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -20,14 +21,25 @@ fn walk(dir: &Path, files: &mut Vec<PathBuf>) {
 
 fn main() {
     let here = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let root = here.join("../../guest-additions");
+    let mut code = String::new();
+    for (name, folder) in [
+        ("FILES", "guest-additions"),
+        ("PC_FILES", "guest-additions-pc"),
+    ] {
+        list(name, &here.join("../..").join(folder), &mut code);
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("files.rs"), code).unwrap();
+}
+
+fn list(name: &str, root: &Path, code: &mut String) {
     let mut files = Vec::new();
-    walk(&root, &mut files);
+    walk(root, &mut files);
     files.sort();
-    let mut code = String::from("pub static FILES: &[(&str, &[u8])] = &[\n");
+    writeln!(code, "pub static {name}: &[(&str, &[u8])] = &[").unwrap();
     for f in &files {
         let name: Vec<_> = f
-            .strip_prefix(&root)
+            .strip_prefix(root)
             .unwrap()
             .iter()
             .map(|p| p.to_str().unwrap())
@@ -36,6 +48,4 @@ fn main() {
         writeln!(code, "({:?}, include_bytes!({path:?})),", name.join("/")).unwrap();
     }
     code.push_str("];\n");
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    std::fs::write(out.join("files.rs"), code).unwrap();
 }

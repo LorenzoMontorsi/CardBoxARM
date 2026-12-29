@@ -1,0 +1,52 @@
+CardBox ARM Guest Additions - PC (x86, x64)
+===========================================
+
+Windows da 7 a 11, a 32 e 64 bit: fai doppio clic su Installa.cmd e conferma.
+Riconosce da solo il sistema e installa:
+  - i driver virtio (rete, disco, porta seriale), firmati: non serve la
+    modalita' test;
+  - l'agente per gli appunti condivisi e, a 64 bit, per i file trascinati
+    sulla finestra;
+  - su Windows 10 e 11 lo schermo che segue la finestra e le cartelle
+    condivise, nell'unita' Z:.
+Alla fine riavvia Windows. Durante l'installazione l'immagine puo' fermarsi
+finche' Windows non viene riavviato.
+
+Linux: i driver ci sono gia'. Dal terminale, nella cartella del CD:
+    sudo sh linux/installa.sh
+Installa l'agente (spice-vdagent) dai pacchetti della distribuzione e monta le
+cartelle condivise in /media/cardbox. Poi esci e rientra nella sessione.
+Con KDE su Wayland quello che copi nella macchina arriva al Mac solo quando la
+finestra attiva e' di un programma X11: e' un limite di KDE. Dal Mac alla
+macchina, o con la sessione X11, funziona sempre.
+
+Appunti e cartelle si scelgono nelle impostazioni della macchina, alla voce
+"Condivisione con il Mac".
+
+Licenze (cartella licenze):
+  - driver virtio-win, BSD a 3 clausole: 0.1.302 per Windows 10 e 11, 0.1.173
+    per Windows 7, 8 e 8.1
+    https://github.com/virtio-win/kvm-guest-drivers-windows
+  - vd_agent per Windows, GPL 2 o successiva, con i sorgenti: a 64 bit il fork
+    nefarius 0.13.0, a 32 bit spice-vdagent 0.10.0 (solo appunti)
+    https://github.com/nefarius/vd_agent - https://www.spice-space.org/
+  - WinFsp 2.2 - Windows File System Proxy, Copyright (C) Bill Zissimopoulos,
+    GPL 3 con eccezione per il software libero
+    https://github.com/winfsp/winfsp
+
+
+English
+-------
+Windows 7 to 11, 32 and 64 bits: double-click Installa.cmd and confirm. It
+finds out which Windows it is and installs the signed virtio drivers, the
+agent for the shared clipboard and (64 bits) the files dropped on the window
+and, on Windows 10 and 11, the screen that follows the window and the shared
+folders (drive Z:). Then restart Windows; until then the picture may stand
+still.
+Linux: the drivers are already there. From a terminal, in the folder of the
+CD, "sudo sh linux/installa.sh" installs the agent from the packages of the
+distribution and mounts the shared folders in /media/cardbox. Then log out
+and in again.
+With KDE on Wayland what you copy in the machine reaches the Mac only when the
+active window belongs to an X11 program: it is a limit of KDE. From the Mac to
+the machine, or in an X11 session, it always works.
