@@ -410,4 +410,18 @@ impl BlockDevice for CbdDisk {
     fn allocated_bytes(&self) -> u64 {
         self.data_offset + self.allocated as u64 * self.block_size
     }
+
+    fn is_unwritten(&self, lba: u64, count: u64) -> bool {
+        if count == 0 {
+            return true;
+        }
+        let block = |sector: u64| (sector * SECTOR_SIZE as u64 / self.block_size) as usize;
+        self.table
+            .get(block(lba)..=block(lba + count - 1))
+            .is_some_and(|t| t.iter().all(|b| *b == UNALLOCATED))
+            && self
+                .parent
+                .as_ref()
+                .is_none_or(|p| p.disk.is_unwritten(lba, count))
+    }
 }

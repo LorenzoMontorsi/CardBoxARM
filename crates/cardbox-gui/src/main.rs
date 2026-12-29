@@ -8,7 +8,7 @@
 mod form;
 mod lang;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use cardbox_arm::boot::BootConfig;
 use cardbox_arm::machine::{self, NewBoot, NewMachine};
 use cardbox_arm::pc::{self, NewPc, System};
@@ -25,6 +25,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -66,6 +67,9 @@ struct State {
     consoles: HashMap<String, Arc<Mutex<Console>>>,
     shown_console: Option<String>,
     draft: Option<form::Draft>,
+    /// The machine being cloned, and the name of the clone at the end: it
+    /// may take minutes.
+    copying: Option<(String, Receiver<Result<String>>)>,
     /// The ISO of the machine being created.
     new_iso: Option<PathBuf>,
     /// The machines and whether each runs, as last shown, and when the
@@ -76,7 +80,12 @@ struct State {
 
 /// Another program of CardBox ARM, next to this one.
 fn program(name: &str) -> Result<PathBuf> {
+    #[cfg(not(test))]
     let path = std::env::current_exe()?.with_file_name(name);
+    // A test is not next to them.
+    #[cfg(test)]
+    let path =
+        PathBuf::from(std::env::var_os("CARDBOX_TEST_PROGRAMS").unwrap_or_default()).join(name);
     if !path.is_file() {
         bail!(tr!("{} non trovato", "{} not found", path.display()));
     }
@@ -332,7 +341,19 @@ impl State {
         self.shown_console = Some(cfg.name);
     }
 
+    /// The disks that are being copied must not change.
+    fn check_not_copied(&self, name: &str) -> Result<()> {
+        if self.copying.as_ref().is_some_and(|(n, _)| n == name) {
+            bail!(tr!(
+                "aspetta la fine della copia di '{name}'",
+                "wait for the copy of '{name}' to end"
+            ));
+        }
+        Ok(())
+    }
+
     fn start(&mut self, cfg: &VmConfig, from_cd: bool) -> Result<()> {
+        self.check_not_copied(&cfg.name)?;
         if self.is_running(&cfg.name) {
             bail!(tr!(
                 "'{}' è già in esecuzione",
@@ -461,6 +482,12 @@ fn show_language(ui: &AppWindow) {
     ui.set_host_info(info.into());
 }
 
+#[cfg(test)]
+fn choose_iso() -> Option<PathBuf> {
+    tests::CHOSEN_ISO.with_borrow(Clone::clone)
+}
+
+#[cfg(not(test))]
 fn choose_iso() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title(tr!("Scegli un'immagine ISO", "Choose an ISO image"))
@@ -475,8 +502,17 @@ fn main() -> Result<()> {
     lang::load(manager.home());
     let ui = AppWindow::new()?;
     lang::apply();
-    show_language(&ui);
-    form::init(&ui);
+    let (state, _timer) = connect(&ui, manager);
+    ui.run()?;
+    power_off_all(&mut state.borrow_mut());
+    Ok(())
+}
+
+/// Fills the window and gives its buttons something to do, while the timer
+/// lives.
+fn connect(ui: &AppWindow, manager: VmManager) -> (Rc<RefCell<State>>, Timer) {
+    show_language(ui);
+    form::init(ui);
     let state = Rc::new(RefCell::new(State {
         manager,
         vms: Vec::new(),
@@ -484,11 +520,12 @@ fn main() -> Result<()> {
         consoles: HashMap::new(),
         shown_console: None,
         draft: None,
+        copying: None,
         new_iso: None,
         seen: Vec::new(),
         next_check: Instant::now(),
     }));
-    state.borrow_mut().reload(&ui, None);
+    state.borrow_mut().reload(ui, None);
     let home = state.borrow().manager.home().display().to_string();
     status(
         &ui,
@@ -499,7 +536,7 @@ fn main() -> Result<()> {
         false,
     );
     if let Err(e) = program("cardbox_arm").and(program("cardbox_arm-window")) {
-        status(&ui, &tr!("Attenzione: {e}", "Warning: {e}"), true);
+        status(ui, &tr!("Attenzione: {e}", "Warning: {e}"), true);
     }
 
     let weak = ui.as_weak();
@@ -615,6 +652,7 @@ fn main() -> Result<()> {
 
     handler!(ui, on_delete_vm, |st, ui, i: i32| {
         let r = st.selected_index(i).and_then(|cfg| {
+            st.check_not_copied(&cfg.name)?;
             st.manager.delete(&cfg.name)?;
             st.consoles.remove(&cfg.name);
             Ok(tr!("'{}' eliminata.", "'{}' deleted.", cfg.name))
@@ -626,17 +664,26 @@ fn main() -> Result<()> {
 
     handler!(ui, on_clone_vm, |st, ui, i: i32, name: SharedString| {
         let r = st.selected_index(i).and_then(|cfg| {
-            let c = machine::clone(&st.manager, &cfg.name, name.trim())?;
-            Ok(c.name)
+            if st.copying.is_some() {
+                bail!(tr!(
+                    "aspetta la fine dell'altra copia",
+                    "wait for the other copy to end"
+                ));
+            }
+            let m = machine::machines(Some(st.manager.home().to_path_buf()))?;
+            let (from, to) = (cfg.name.clone(), name.trim().to_string());
+            let (done, result) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = done.send(machine::clone(&m, &from, &to).map(|c| c.name));
+            });
+            let text = tr!("Copia di '{}' in corso...", "Copying '{}'...", cfg.name);
+            st.copying = Some((cfg.name, result));
+            Ok(text)
         });
-        if let Ok(n) = &r {
+        if r.is_ok() {
             ui.set_show_clone(false);
-            st.reload(&ui, Some(n));
         }
-        report(
-            &ui,
-            r.map(|n| tr!("Clone '{n}' creato.", "Clone '{n}' created.")),
-        );
+        report(&ui, r);
     });
 
     handler!(ui, on_choose_language, |st, ui, italian: bool| {
@@ -757,6 +804,7 @@ fn main() -> Result<()> {
         on_take_snapshot,
         |st, ui, i: i32, name: SharedString| {
             let r = st.selected_index(i).and_then(|cfg| {
+                st.check_not_copied(&cfg.name)?;
                 let s = st.manager.take_snapshot(&cfg.name, name.trim(), "")?;
                 Ok(tr!("Snapshot '{}' creato.", "Snapshot '{}' taken.", s.name))
             });
@@ -773,6 +821,7 @@ fn main() -> Result<()> {
                 .snapshots
                 .get(snap as usize)
                 .with_context(|| tr!("snapshot non valido", "invalid snapshot"))?;
+            st.check_not_copied(&cfg.name)?;
             st.manager.restore_snapshot(&cfg.name, &s.id.to_string())?;
             Ok(tr!(
                 "Snapshot '{}' ripristinato.",
@@ -791,6 +840,7 @@ fn main() -> Result<()> {
                 .snapshots
                 .get(snap as usize)
                 .with_context(|| tr!("snapshot non valido", "invalid snapshot"))?;
+            st.check_not_copied(&cfg.name)?;
             st.manager.delete_snapshot(&cfg.name, &s.id.to_string())?;
             Ok(tr!(
                 "Snapshot '{}' eliminato.",
@@ -898,16 +948,41 @@ fn main() -> Result<()> {
             if let Some(msg) = ended.last() {
                 status(&ui, msg, false);
             }
+            let copied = match &st.copying {
+                Some((_, result)) => match result.try_recv() {
+                    Ok(r) => Some(r),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => Some(Err(anyhow!("the copy stopped"))),
+                },
+                None => None,
+            };
+            if let Some(r) = copied {
+                st.copying = None;
+                if let Ok(n) = &r
+                    && !ui.global::<Form>().get_dirty()
+                {
+                    st.reload(&ui, Some(n));
+                }
+                report(
+                    &ui,
+                    r.map(|n| tr!("Clone '{n}' creato.", "Clone '{n}' created.")),
+                );
+            }
             if !ui.global::<Form>().get_dirty() {
                 st.check_outside(&ui);
             }
         });
     }
 
-    ui.run()?;
+    (state, timer)
+}
 
-    // Closing the manager powers off the machines it started.
-    let st = &mut *state.borrow_mut();
+/// Closing the manager powers off the machines it started.
+fn power_off_all(st: &mut State) {
+    // Half a clone would be in the way.
+    if let Some((_, result)) = st.copying.take() {
+        let _ = result.recv();
+    }
     for name in st.running.keys() {
         let _ = machine::request_stop(&st.manager, name);
     }
@@ -920,7 +995,6 @@ fn main() -> Result<()> {
         let _ = vm.child.kill();
         let _ = vm.child.wait();
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -930,6 +1004,11 @@ mod tests {
     use slint::platform::{PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, Rgb8Pixel, SharedPixelBuffer};
     use std::cell::Cell;
+
+    thread_local! {
+        /// Stands for the dialog of the system that asks for a file.
+        pub static CHOSEN_ISO: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
 
     /// A window without a screen, whose clock the test moves.
     struct TestPlatform(Rc<MinimalSoftwareWindow>, Rc<Cell<Duration>>);
@@ -1061,5 +1140,237 @@ mod tests {
         assert_eq!(chosen.take(), Some(false));
         click(W as f32 - 80.0, H as f32 - 13.0);
         assert_eq!(chosen.take(), Some(true));
+    }
+
+    /// What a user does, from the button "New" to a system on the screen,
+    /// with the real programs and a real ISO:
+    ///
+    /// CARDBOX_TEST_PROGRAMS="dist/CardBox ARM.app/Contents/MacOS" \
+    /// CARDBOX_TEST_ISO=alpine-x86_64.iso CARDBOX_TEST_ARM_ISO=debian-arm64.iso \
+    /// CARDBOX_TEST_WINDOWS_ISO=win11.iso cargo test -p cardbox-gui -- --ignored
+    #[test]
+    #[ignore = "needs the programs and an ISO"]
+    fn a_user_makes_and_runs_machines() {
+        const W: u32 = 1040;
+        const H: u32 = 680;
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let clock = Rc::new(Cell::new(Duration::ZERO));
+        let platform = TestPlatform(window.clone(), clock.clone());
+        slint::platform::set_platform(Box::new(platform)).unwrap();
+        let home = std::env::temp_dir().join(format!("cardbox-ui-{}", std::process::id()));
+        let manager = VmManager::new(&home).unwrap();
+        std::fs::write(home.join(".language"), "it").unwrap();
+        lang::load(&home);
+        let ui = AppWindow::new().unwrap();
+        lang::apply();
+        let (state, _timer) = connect(&ui, manager);
+        ui.show().unwrap();
+        window.set_size(slint::PhysicalSize::new(W, H));
+        let run = |ms: u64| {
+            for _ in 0..ms / 20 {
+                std::thread::sleep(Duration::from_millis(20));
+                clock.set(clock.get() + Duration::from_millis(20));
+                slint::platform::update_timers_and_animations();
+            }
+        };
+        let draw = |name: &str| {
+            let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(W, H);
+            window.request_redraw();
+            window.draw_if_needed(|r| {
+                r.render(buffer.make_mut_slice(), W as usize);
+            });
+            if let Some(dir) = std::env::var_os("CARDBOX_TEST_SHOTS") {
+                let mut ppm = format!("P6 {W} {H} 255\n").into_bytes();
+                ppm.extend(buffer.as_bytes());
+                std::fs::write(std::path::Path::new(&dir).join(format!("{name}.ppm")), ppm)
+                    .unwrap();
+            }
+        };
+        let click = |x: f32, y: f32| {
+            let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                window.dispatch_event_with_result(event).unwrap();
+            }
+            run(400);
+        };
+        let key = |text: SharedString| {
+            for event in [
+                WindowEvent::KeyPressed { text: text.clone() },
+                WindowEvent::KeyReleased { text },
+            ] {
+                window.dispatch_event_with_result(event).unwrap();
+            }
+        };
+        run(200);
+        draw("ui-1-vuoto");
+        click(45.0, 35.0); // Nuova
+        assert!(ui.get_show_new());
+        draw("ui-2-nuova");
+        let write = |text: &str| {
+            for c in text.chars() {
+                key(c.into());
+            }
+        };
+        let iso = |name: &str| {
+            let iso = PathBuf::from(std::env::var_os(name).expect(name));
+            CHOSEN_ISO.set(Some(iso));
+        };
+        let machine = |name: &str| state.borrow().manager.get(name).unwrap();
+        let running = |name: &str| state.borrow().is_running(name);
+        let wait = |what: &str, seconds: u64, done: &dyn Fn() -> bool| {
+            let start = Instant::now();
+            while !done() {
+                assert!(start.elapsed().as_secs() < seconds, "too slow: {what}");
+                run(200);
+            }
+            println!("{what}: {:.1} s", start.elapsed().as_secs_f64());
+        };
+
+        // An x86 machine.
+        click(500.0, 205.0);
+        write("Alpine");
+        click(329.0, 242.0); // the check box; the dialog grows
+        iso("CARDBOX_TEST_ISO");
+        click(688.0, 300.0); // Scegli
+        draw("ui-3-x86");
+        click(696.0, 489.0); // Crea
+        draw("ui-4-creata");
+        assert!(!ui.get_show_new(), "{}", ui.get_status_text());
+        let vm = machine("Alpine");
+        assert!(pc::is_pc(&vm) && vm.cdrom.is_some() && vm.disks.len() == 1);
+        assert_eq!((vm.memory_mb, vm.cpus), (4096, 4));
+
+        click(127.0, 35.0); // Avvia
+        assert!(running("Alpine"), "{}", ui.get_status_text());
+        ui.set_tab(3);
+        wait("x86 system started", 90, &|| {
+            ui.get_console_text().contains("login:")
+        });
+        draw("ui-5-console");
+        let windows = || {
+            let mut list = Command::new("pgrep");
+            list.args(["-f", "cardbox_arm-window --home"]);
+            list.output()
+                .unwrap()
+                .stdout
+                .iter()
+                .filter(|b| **b == b'\n')
+                .count()
+        };
+        assert_eq!(windows(), 1, "the window of the machine");
+        ui.set_tab(1);
+        run(300);
+        draw("ui-6-accesa");
+        click(291.0, 35.0); // Spegni
+        wait("powered off", 10, &|| !running("Alpine"));
+        run(2500);
+        assert_eq!(windows(), 0, "the window goes with the machine");
+        draw("ui-7-spenta");
+
+        // Its settings: the CD of the Guest Additions, for PCs.
+        click(905.0, 383.0);
+        click(1005.0, 631.0); // Salva
+        let cd = machine("Alpine").cdrom.unwrap();
+        assert!(
+            cd.display().to_string().contains("PC-Guest-Additions"),
+            "{cd:?}"
+        );
+        // A snapshot.
+        click(698.0, 95.0);
+        draw("ui-8-snapshot");
+        click(560.0, 584.0);
+        write("prima");
+        click(970.0, 584.0);
+        draw("ui-9-snapshot");
+        assert_eq!(
+            machine("Alpine").snapshots.len(),
+            1,
+            "{}",
+            ui.get_status_text()
+        );
+        // A copy, with the name that the dialog suggests; then away with it.
+        click(537.0, 35.0);
+        draw("ui-10-clona");
+        click(692.0, 390.0);
+        wait("cloned", 10, &|| state.borrow().copying.is_none());
+        assert!(
+            pc::is_pc(&machine("Alpine copia")),
+            "{}",
+            ui.get_status_text()
+        );
+        click(619.0, 35.0);
+        draw("ui-11-elimina");
+        click(690.0, 378.0);
+        assert!(state.borrow().manager.get("Alpine copia").is_err());
+        // The other language, and back.
+        click(1010.0, 668.0);
+        draw("ui-12-inglese");
+        assert!(!lang::is_italian());
+        click(964.0, 668.0);
+        assert!(lang::is_italian());
+
+        // An ARM machine: no tick.
+        click(45.0, 35.0);
+        click(500.0, 205.0);
+        write("Debian");
+        iso("CARDBOX_TEST_ARM_ISO");
+        click(688.0, 321.0);
+        click(696.0, 510.0);
+        assert!(!ui.get_show_new(), "{}", ui.get_status_text());
+        assert!(!pc::is_pc(&machine("Debian")));
+        click(127.0, 35.0);
+        wait("ARM system started", 60, &|| {
+            ui.get_console_text().contains("GRUB") || ui.get_console_text().contains("Install")
+        });
+        draw("ui-13-arm");
+        click(291.0, 35.0);
+        wait("ARM machine off", 10, &|| !running("Debian"));
+
+        // Windows 11, second in the list of the systems, for PCs or ARM.
+        iso("CARDBOX_TEST_WINDOWS_ISO");
+        let pc = CHOSEN_ISO.with_borrow(|iso| {
+            let iso = iso.as_ref().unwrap().display().to_string();
+            !iso.to_lowercase().contains("arm64")
+        });
+        // With the tick the dialog is taller.
+        let up = if pc { 21.0 } else { 0.0 };
+        click(45.0, 35.0);
+        click(500.0, 205.0);
+        write("Windows");
+        if pc {
+            click(329.0, 242.0);
+        }
+        click(688.0, 321.0 - up);
+        click(585.0, 280.0 - up); // the list opens
+        draw("ui-14-sistemi");
+        key(slint::platform::Key::DownArrow.into());
+        key(slint::platform::Key::Return.into());
+        run(400);
+        draw("ui-15-windows");
+        click(696.0, 517.0 - up);
+        assert!(!ui.get_show_new(), "{}", ui.get_status_text());
+        let vm = machine("Windows");
+        assert_eq!(pc::is_pc(&vm), pc);
+        assert!(vm.os_type.contains("Windows") && vm.secure_boot && vm.tpm);
+        click(127.0, 35.0);
+        run(60_000);
+        draw("ui-16-windows");
+        // CARDBOX_TEST_LOOK: a command that gets the folder of the machine.
+        let shot = Command::new("sh")
+            .args([
+                "-c",
+                &std::env::var("CARDBOX_TEST_LOOK").unwrap_or_default(),
+                "sh",
+            ])
+            .arg(home.join("Windows"))
+            .status();
+        println!("look: {shot:?}");
+        click(291.0, 35.0);
+        wait("Windows machine off", 10, &|| !running("Windows"));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

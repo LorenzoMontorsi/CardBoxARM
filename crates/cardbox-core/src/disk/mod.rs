@@ -34,6 +34,11 @@ pub trait BlockDevice: Send {
     fn format(&self) -> DiskFormat;
     /// Bytes actually used on the host.
     fn allocated_bytes(&self) -> u64;
+    /// Whether these sectors were never written, and read as zeros. False
+    /// if telling would take reading them.
+    fn is_unwritten(&self, _lba: u64, _count: u64) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,10 +159,12 @@ pub fn convert_disk(src: &Path, dst: &Path, format: DiskFormat) -> Result<()> {
     let mut lba = 0;
     while lba < total {
         let n = CHUNK.min(total - lba);
-        let b = &mut buf[..n as usize * SECTOR_SIZE];
-        input.read_sectors(lba, b)?;
-        if b.iter().any(|&x| x != 0) {
-            output.write_sectors(lba, b)?;
+        if !input.is_unwritten(lba, n) {
+            let b = &mut buf[..n as usize * SECTOR_SIZE];
+            input.read_sectors(lba, b)?;
+            if b.iter().any(|&x| x != 0) {
+                output.write_sectors(lba, b)?;
+            }
         }
         lba += n;
     }
@@ -204,6 +211,36 @@ mod tests {
     #[test]
     fn cbd_roundtrip() {
         roundtrip(DiskFormat::Cbd);
+    }
+
+    #[test]
+    fn a_copy_skips_only_what_was_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n);
+        const MB: u64 = 2048;
+        // So large that reading it all would be noticed.
+        let mut d = create_disk(&p("base"), 200 << 30, DiskFormat::Cbd).unwrap();
+        d.write_sectors(3 * MB, &[1; 512]).unwrap();
+        drop(d);
+        let mut d = create_diff(&p("diff"), &p("base")).unwrap();
+        d.write_sectors(5 * MB - 1, &[2; 512]).unwrap();
+        d.write_sectors(3 * MB + 1, &[3; 512]).unwrap();
+        for (lba, count, unwritten) in [
+            (0, 3 * MB, true),
+            (0, 3 * MB + 1, false),
+            (4 * MB, MB, false),
+            (5 * MB, 1000 * MB, true),
+        ] {
+            assert_eq!(d.is_unwritten(lba, count), unwritten, "{lba} {count}");
+        }
+        drop(d);
+        convert_disk(&p("diff"), &p("copy"), DiskFormat::Cbd).unwrap();
+        let mut copy = open_disk(&p("copy"), true).unwrap();
+        for (lba, byte) in [(3 * MB, 1), (3 * MB + 1, 3), (5 * MB - 1, 2), (6 * MB, 0)] {
+            let mut sector = [9; 512];
+            copy.read_sectors(lba, &mut sector).unwrap();
+            assert_eq!(sector, [byte; 512], "{lba}");
+        }
     }
 
     #[test]

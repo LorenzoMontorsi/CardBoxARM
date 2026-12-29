@@ -1,5 +1,6 @@
 //! The commands.
 
+use crate::cd_prompt::{CdPrompt, SECONDS_ARM, SECONDS_PC};
 use crate::terminal::{ESCAPE, RawMode};
 use anyhow::{Context, Result, bail};
 use cardbox_arm::boot::{BootConfig, DEFAULT_CMDLINE};
@@ -16,7 +17,7 @@ use cardbox_vmm::machine_arm::{
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -387,6 +388,7 @@ struct Current {
 /// What a machine shares with the terminal and with its window.
 struct Session<'a> {
     name: &'a str,
+    windows: bool,
     request: PathBuf,
     screens: ArmScreens,
     agent: ArmAgent,
@@ -412,6 +414,7 @@ impl<'a> Session<'a> {
             .context("cannot publish the screen")?;
         Ok(Session {
             name: &vm.name,
+            windows: vm.os_type.contains("Windows"),
             request,
             screens,
             agent,
@@ -430,11 +433,14 @@ impl<'a> Session<'a> {
         if self.current.lock().unwrap().replace(c).is_some() {
             return;
         }
-        eprintln!(
-            "[cardbox_arm] '{}' is running; Ctrl-] powers it off",
-            self.name
-        );
         self.raw = RawMode::enter();
+        // Not from the manager, where that key does nothing.
+        let hint = if self.raw.is_some() {
+            "; Ctrl-] powers it off"
+        } else {
+            ""
+        };
+        eprint!("[cardbox_arm] '{}' is running{hint}\r\n", self.name);
         let stop = {
             let (current, stopped) = (self.current.clone(), self.stopped.clone());
             move || {
@@ -454,6 +460,15 @@ impl<'a> Session<'a> {
                 }
             }
         });
+    }
+
+    fn serial_out(&self, seconds: u32) -> Box<dyn Write + Send> {
+        let out = std::io::stdout();
+        if self.windows {
+            Box::new(CdPrompt::new(out, self.screens.clone(), seconds))
+        } else {
+            Box::new(out)
+        }
     }
 
     fn stopped(&self) -> bool {
@@ -483,7 +498,7 @@ fn start(m: &VmManager, name: &str, from_cdrom: bool) -> Result<()> {
         order.rotate_right(1);
     }
     loop {
-        let machine = ArmMachine::new(&config, Box::new(std::io::stdout()))?;
+        let machine = ArmMachine::new(&config, session.serial_out(SECONDS_ARM))?;
         let (input, handle) = (machine.serial_input(), machine.stop_handle());
         session.runs(
             machine.screen().map(|s| Arc::new(s) as _),
@@ -517,7 +532,7 @@ fn start_pc(m: &VmManager, mut vm: VmConfig, from_cdrom: bool) -> Result<()> {
     let mut session = Session::new(m, &definition)?;
     let audio = vm.audio.then(crate::host_audio::start);
     loop {
-        let mut options = MachineOptions::new(Box::new(std::io::stdout()));
+        let mut options = MachineOptions::new(session.serial_out(SECONDS_PC));
         options.agent = session.agent.link.clone();
         if let Some(audio) = &audio {
             options.audio = audio.clone();
