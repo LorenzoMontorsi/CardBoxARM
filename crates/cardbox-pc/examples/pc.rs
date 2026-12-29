@@ -73,6 +73,9 @@ fn main() {
     cfg.memory_mb = value("--mem").map_or(512, |v| v.parse().unwrap());
     cfg.accel = Accel::Interp;
     cfg.boot_order = vec![BootDevice::Cdrom, BootDevice::Disk];
+    if has("--disk-first") {
+        cfg.boot_order.reverse();
+    }
     if has("--no-net") {
         cfg.network.clear();
     }

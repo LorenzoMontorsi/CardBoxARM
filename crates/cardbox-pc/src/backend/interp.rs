@@ -339,6 +339,8 @@ pub struct Interpreter {
     msr: system::Msrs,
     /// Current privilege level.
     cpl: u8,
+    /// From an NMI to the next IRET.
+    in_nmi: bool,
     /// The code segment is a 64-bit one.
     code64: bool,
     /// Default operand and address sizes, in bytes.
@@ -444,6 +446,7 @@ impl Interpreter {
             dr: [0; 8],
             msr: system::Msrs::default(),
             cpl: 0,
+            in_nmi: false,
             code64: false,
             default_op: 2,
             default_addr: 2,
@@ -511,6 +514,7 @@ impl Interpreter {
         self.gdt = (0, 0xFFFF);
         self.idt = (0, 0xFFFF);
         self.cpl = 0;
+        self.in_nmi = false;
         self.fpu = fpu::Fpu::new();
         self.xmm = [0; 16];
         self.mxcsr = 0x1F80;
@@ -1857,7 +1861,9 @@ impl Interpreter {
 
     /// Delivers an interrupt that waits, if the processor takes it now.
     fn check_interrupts(&mut self) -> R<()> {
-        if self.lapic.take_nmi() {
+        // One does not interrupt another: its handler has only one stack.
+        if !self.in_nmi && self.lapic.take_nmi() {
+            self.in_nmi = true;
             return self.interrupt(2, None, false);
         }
         if !self.flag(IF) {
@@ -1949,6 +1955,11 @@ impl Interpreter {
                     if contributory(vector) && contributory(v)
                         || vector == 14 && (contributory(v) || v == 14)
                     {
+                        log::debug!(
+                            "double fault: {vector} then {v} at {:#x}, cr2 {:#x}",
+                            self.rip,
+                            self.cr2
+                        );
                         (vector, code) = (8, Some(0));
                     } else {
                         (vector, code) = (v, c);
@@ -2402,6 +2413,106 @@ mod tests {
                 last = t;
             }
         }
+    }
+
+    /// 32-bit Windows stops the other processors with an NMI, and takes it
+    /// in a task of its own, as a double fault.
+    #[test]
+    fn interrupts_through_a_task_gate() {
+        const GDT: u64 = 0x1000;
+        const IDT: u64 = 0x2000;
+        const MAIN: u64 = 0x3000;
+        const OTHER: u64 = 0x3100;
+        const HANDLER: u64 = 0x5000;
+        let mem = Arc::new(GuestMemory::new(1).unwrap());
+        let task = |base: u64, kind: u64| 0x67 | base << 16 | (0x80 | kind) << 40;
+        let descriptors = [
+            0,
+            0x00CF_9B00_0000_FFFF,
+            0x00CF_9300_0000_FFFF,
+            task(MAIN, 0xB),
+            task(OTHER, 0x9),
+        ];
+        for (i, d) in descriptors.iter().enumerate() {
+            mem.write(GDT + 8 * i as u64, &d.to_le_bytes());
+        }
+        for vector in [2u64, 8] {
+            let gate = 0x20u64 << 16 | 0x85 << 40;
+            mem.write(IDT + 8 * vector, &gate.to_le_bytes());
+        }
+        let field = |at: u64, v: u32| mem.write(OTHER + at, &v.to_le_bytes());
+        let start = |entry: u64| {
+            field(0x20, entry as u32);
+            field(0x24, 2);
+            field(0x28, 0xAAAA); // EAX
+            field(0x38, 0x9000); // ESP
+            for (seg, sel) in [(0x48, 0x10), (0x4C, 8), (0x50, 0x10), (0x54, 0x10)] {
+                field(seg, sel);
+            }
+        };
+        start(HANDLER);
+        mem.write(HANDLER, &[0xCF]); // IRET
+        let mut cpu = Interpreter::new(mem.clone());
+        cpu.cr0 = CR0_PE;
+        cpu.gdt = (GDT, 0x27);
+        cpu.idt = (IDT, 0x7FF);
+        cpu.tr = Segment::new(0x18, MAIN, 0x67, 0x8B);
+        for seg in [ES, SS, DS] {
+            cpu.segs[seg] = Segment::new(0x10, 0, u32::MAX, 0xC093);
+        }
+        cpu.segs[CS] = Segment::new(8, 0, u32::MAX, 0xC09B);
+        cpu.segs[FS] = Segment::new(0, 0, 0, 0);
+        cpu.segs[GS] = Segment::new(0, 0, 0, 0);
+        cpu.update_code_mode();
+        cpu.rip = 0x6000;
+        cpu.flags = IF | CF | 2;
+        for i in 0..8 {
+            cpu.regs[i] = 0x100 + i as u64;
+        }
+        let kind = |sel: u64| mem.read_u8(GDT + sel + 5) & 0x1F;
+
+        cpu.lapic.set_nmi();
+        assert!(cpu.check_interrupts().is_ok());
+        assert_eq!(
+            (cpu.rip, cpu.regs[AX], cpu.regs[SP]),
+            (HANDLER, 0xAAAA, 0x9000)
+        );
+        assert_eq!(cpu.flags & (NT | IF), NT);
+        assert_eq!((cpu.tr.selector, kind(0x18), kind(0x20)), (0x20, 0xB, 0xB));
+        assert_eq!(cpu.mem16(OTHER), 0x18, "the way back");
+        assert!(cpu.cr0 & CR0_TS != 0);
+        // Another one waits for the end of the first.
+        cpu.lapic.set_nmi();
+        assert!(cpu.check_interrupts().is_ok());
+        assert_eq!(cpu.rip, HANDLER);
+        assert!(cpu.lapic.take_nmi());
+
+        cpu.start_rip = cpu.rip;
+        assert!(cpu.step().is_ok());
+        assert_eq!((cpu.rip, cpu.flags), (0x6000, IF | CF | 2));
+        assert!((0..8).all(|i| cpu.regs[i] == 0x100 + i as u64));
+        assert_eq!((cpu.tr.selector, kind(0x18), kind(0x20)), (0x18, 0xB, 0x9));
+        assert!(!cpu.in_nmi);
+
+        // The error code goes on the stack of the new task.
+        start(HANDLER);
+        assert!(cpu.interrupt(8, Some(0x77), false).is_ok());
+        assert_eq!((cpu.rip, cpu.regs[SP]), (HANDLER, 0x8FFC));
+        assert_eq!(cpu.mem16(0x8FFC), 0x77);
+    }
+
+    /// The accessed bit goes only on an entry that is still there.
+    #[test]
+    fn page_tables_that_change_meanwhile() {
+        let mut cpu = Interpreter::new(Arc::new(GuestMemory::new(1).unwrap()));
+        cpu.mem
+            .write(0x1000, &0x5000_0000_0000_2003u64.to_le_bytes());
+        assert!(cpu.mark_entry(0x1000, 0x5000_0000_0000_2003, 0x60, true));
+        assert_eq!(cpu.mem16(0x1000), 0x2063);
+        // Taken away by another processor, which left a note of its own.
+        cpu.mem.write(0x1000, &0x1234u64.to_le_bytes());
+        assert!(!cpu.mark_entry(0x1000, 0x5000_0000_0000_2063, 0x20, true));
+        assert_eq!(cpu.mem16(0x1000), 0x1234);
     }
 
     #[derive(Default)]

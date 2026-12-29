@@ -625,12 +625,16 @@ impl Interpreter {
         if gate >> 47 & 1 == 0 {
             return Err(idt_error(11));
         }
-        if kind == 5 {
-            // A task gate: only for the double fault of 32-bit Windows.
-            log::warn!("interrupt {vector:#x} through a task gate is not supported");
-            return Err(idt_error(13));
-        }
         let sel = (gate >> 16) as u16;
+        if kind == 5 {
+            // A task gate: 32-bit Windows has them for the double fault and
+            // the NMI, with which it stops the other processors.
+            self.switch_task(sel, true)?;
+            if let Some(code) = code {
+                self.push(4, code as u64)?;
+            }
+            return Ok(());
+        }
         let mut to = gate & 0xFFFF | (gate >> 48) << 16;
         let mut n = if kind & 8 != 0 { 4 } else { 2 };
         let mut ist = 0;
@@ -721,9 +725,123 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Leaves the task that runs for the one of the task state segment
+    /// `sel`: a nested one, for an interrupt, or the one that was
+    /// interrupted. Only between 32-bit tasks.
+    fn switch_task(&mut self, sel: u16, nested: bool) -> R<()> {
+        const AVAILABLE: u16 = 0x9;
+        const BUSY: u16 = 0xB;
+        // Where the state is, after the stacks of the inner levels.
+        const CR3: u64 = 0x1C;
+        const EIP: u64 = 0x20;
+        const EFLAGS: u64 = 0x24;
+        const REGS: u64 = 0x28;
+        const SEGS: u64 = 0x48;
+        const LDT: u64 = 0x60;
+        const SIZE: u32 = 0x67;
+
+        let bad = |vector| Err(fault(vector, sel as u32 & 0xFFFC));
+        let wrong = if nested { 13 } else { 10 };
+        if sel & 0xFFFC == 0 || sel & 4 != 0 {
+            return bad(wrong);
+        }
+        let d = self.descriptor(sel, wrong)?;
+        let mut to = Self::parse(sel, d);
+        if to.attr & 0x1F != if nested { AVAILABLE } else { BUSY } {
+            return bad(wrong);
+        }
+        if to.attr & PRESENT == 0 {
+            return bad(11);
+        }
+        if to.limit < SIZE || self.tr.limit < SIZE || self.tr.attr & 8 == 0 {
+            return bad(10);
+        }
+
+        // What was running goes in its segment.
+        let old = self.tr;
+        let flags = self.flags & !RF & if nested { u32::MAX } else { !NT };
+        self.sys_write(old.base + EIP, 4, self.rip)?;
+        self.sys_write(old.base + EFLAGS, 4, flags as u64)?;
+        for i in 0..8 {
+            self.sys_write(old.base + REGS + 4 * i, 4, self.regs[i as usize])?;
+        }
+        for i in 0..6 {
+            let selector = self.segs[i as usize].selector as u64;
+            self.sys_write(old.base + SEGS + 4 * i, 2, selector)?;
+        }
+        // All of the new one, before anything changes.
+        let base = to.base;
+        let cr3 = self.sys_read(base + CR3, 4)?;
+        let rip = self.sys_read(base + EIP, 4)?;
+        let mut flags = self.sys_read(base + EFLAGS, 4)? as u32;
+        let ldt = self.sys_read(base + LDT, 2)? as u16;
+        let mut regs = [0; 8];
+        for (i, reg) in regs.iter_mut().enumerate() {
+            *reg = self.sys_read(base + REGS + 4 * i as u64, 4)?;
+        }
+        let mut segs = [0; 6];
+        for (i, seg) in segs.iter_mut().enumerate() {
+            *seg = self.sys_read(base + SEGS + 4 * i as u64, 2)? as u16;
+        }
+        // The one that is left stays busy if it will be returned to.
+        if nested {
+            self.sys_write(base, 2, old.selector as u64)?;
+            let at = self.descriptor_at(sel, wrong)?;
+            self.sys_write(at + 5, 1, d >> 40 & 0xFF | 2)?;
+            flags |= NT;
+        } else {
+            let at = self.descriptor_at(old.selector, 10)?;
+            let kind = self.sys_read(at + 5, 1)?;
+            self.sys_write(at + 5, 1, kind & !2)?;
+        }
+
+        to.attr |= 2;
+        self.tr = to;
+        self.cr0 |= CR0_TS;
+        if self.cr0 & CR0_PG != 0 && cr3 != self.cr3 {
+            self.write_cr(3, cr3)?;
+        }
+        self.regs[..8].copy_from_slice(&regs);
+        self.rip = rip;
+        self.flags = flags & (STATUS | TF | IF | DF | IOPL | NT | VM | AC | ID) | 2;
+        self.poll = true;
+        // From here on, errors are of the new task.
+        self.ldt = Segment::default();
+        if ldt & 0xFFFC != 0 {
+            let d = self.descriptor(ldt, 10)?;
+            let s = Self::parse(ldt, d);
+            if s.attr & 0x1F != 2 || s.attr & PRESENT == 0 {
+                return Err(fault(10, ldt as u32 & 0xFFFC));
+            }
+            self.ldt = s;
+        }
+        if self.v86() {
+            self.cpl = 3;
+            for (i, v) in segs.into_iter().enumerate() {
+                self.real_segment(i, v);
+            }
+            self.update_code_mode();
+            return Ok(());
+        }
+        let cs = segs[CS];
+        let d = self.descriptor(cs, 10)?;
+        let code = Self::parse(cs, d);
+        if code.attr & CODE != CODE || code.attr & PRESENT == 0 {
+            return Err(fault(10, cs as u32 & 0xFFFC));
+        }
+        self.set_code(code, (cs & 3) as u8);
+        for i in [SS, ES, DS, FS, GS] {
+            self.load_segment(i, segs[i])?;
+        }
+        // Not after a move to SS: that is for programs.
+        self.shadow = false;
+        Ok(())
+    }
+
     pub(super) fn iret(&mut self) -> R<()> {
         let n = self.osz;
         self.poll = true;
+        self.in_nmi = false;
         if !self.protected() || self.v86() {
             if self.v86() && self.iopl() < 3 {
                 return Err(fault(13, 0));
@@ -738,8 +856,8 @@ impl Interpreter {
             return Ok(());
         }
         if self.flags & NT != 0 && !self.long() {
-            log::warn!("IRET to another task is not supported");
-            return Err(fault(13, 0));
+            let back = self.sys_read(self.tr.base, 2)? as u16;
+            return self.switch_task(back, false);
         }
         let rip = self.pop(n)?;
         let sel = self.pop(n)? as u16;

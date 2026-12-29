@@ -313,9 +313,18 @@ impl Interpreter {
     /// The physical address of `la` and whether later writes need no more
     /// checks. Sets the accessed and dirty bits.
     fn walk(&mut self, la: u64, access: Access, user: bool) -> R<(u64, bool)> {
+        loop {
+            if let Some(found) = self.try_walk(la, access, user)? {
+                return Ok(found);
+            }
+        }
+    }
+
+    /// None if another processor changed the tables meanwhile.
+    fn try_walk(&mut self, la: u64, access: Access, user: bool) -> R<Option<(u64, bool)>> {
         self.tlb.walked_global = false;
         if self.cr0 & CR0_PG == 0 {
-            return Ok((la, true));
+            return Ok(Some((la, true)));
         }
         let write = access == Access::Write;
         let exec = access == Access::Exec;
@@ -353,8 +362,8 @@ impl Interpreter {
                 && entry & LARGE != 0
                 && (wide || self.cr4 & CR4_PSE != 0);
             if level > 1 && !large {
-                if !pdpte && entry & ACCESSED == 0 {
-                    self.mark_entry(at, ACCESSED);
+                if !pdpte && entry & ACCESSED == 0 && !self.mark_entry(at, entry, ACCESSED, wide) {
+                    return Ok(None);
                 }
                 table = entry & if wide { ADDR } else { 0xFFFF_F000 };
                 level -= 1;
@@ -370,8 +379,8 @@ impl Interpreter {
             if write {
                 new |= DIRTY;
             }
-            if new != entry {
-                self.mark_entry(at, new & (ACCESSED | DIRTY));
+            if new != entry && !self.mark_entry(at, entry, new, wide) {
+                return Ok(None);
             }
             self.tlb.walked_global = entry & 1 << 8 != 0;
             if large {
@@ -393,7 +402,7 @@ impl Interpreter {
             } else {
                 entry & 0xFFFF_F000
             };
-            return Ok((base | la & mask, writable && new & DIRTY != 0));
+            return Ok(Some((base | la & mask, writable && new & DIRTY != 0)));
         }
     }
 
@@ -449,15 +458,29 @@ impl Interpreter {
         }
     }
 
-    /// Sets bits in an entry of a page table, which other processors may be
-    /// changing.
-    fn mark_entry(&mut self, pa: u64, bits: u64) {
-        if let Some((p, false)) = self.host_page(pa) {
-            let off = (pa & 0xFFF) as usize;
-            self.keeps_code(p, off, 4);
-            // SAFETY: aligned, inside the page.
-            let entry = unsafe { &*(p.add(off & !3) as *const std::sync::atomic::AtomicU32) };
-            entry.fetch_or(bits as u32, Ordering::SeqCst);
+    /// Sets the accessed and dirty bits of `bits` in an entry of a page
+    /// table; false if it is no longer `entry`. Another processor may have
+    /// taken the page away: what the system keeps in an entry that is not
+    /// present must stay as it is.
+    pub(super) fn mark_entry(&mut self, pa: u64, entry: u64, bits: u64, wide: bool) -> bool {
+        let new = entry | bits & (ACCESSED | DIRTY);
+        let Some((p, false)) = self.host_page(pa) else {
+            return true;
+        };
+        let off = (pa & 0xFFF) as usize;
+        self.keeps_code(p, off, if wide { 8 } else { 4 });
+        let order = (Ordering::SeqCst, Ordering::SeqCst);
+        // SAFETY: aligned (as the tables are), inside the page.
+        unsafe {
+            if wide {
+                (*(p.add(off & !7) as *const std::sync::atomic::AtomicU64))
+                    .compare_exchange(entry, new, order.0, order.1)
+                    .is_ok()
+            } else {
+                (*(p.add(off & !3) as *const std::sync::atomic::AtomicU32))
+                    .compare_exchange(entry as u32, new as u32, order.0, order.1)
+                    .is_ok()
+            }
         }
     }
 

@@ -466,6 +466,11 @@ impl Lapic {
         (self.lock().tpr >> 4) as u64
     }
 
+    #[cfg(test)]
+    pub fn set_nmi(&self) {
+        self.lock().nmi = true;
+    }
+
     /// A pending NMI, taken.
     pub fn take_nmi(&self) -> bool {
         std::mem::take(&mut self.lock().nmi)

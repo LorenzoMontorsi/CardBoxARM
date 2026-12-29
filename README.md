@@ -20,9 +20,9 @@ Systems for PCs (x86 and x64) too, translated.
 
 ## ⬇️ Download / Scarica
 
-**EN —** Grab the latest build from the [**v0.3.0 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ISO of the system you want.
+**EN —** Grab the latest build from the [**v0.3.1 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ISO of the system you want.
 
-**IT —** Scarica l'ultima build dalla [**release v0.3.0**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO del sistema che vuoi.
+**IT —** Scarica l'ultima build dalla [**release v0.3.1**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO del sistema che vuoi.
 
 | Platform / Piattaforma | File | Install / Installazione |
 |---|---|---|
@@ -134,7 +134,7 @@ Tested on an M2 only.
 
 **Tested as guests, ARM:** Windows 11 Pro for ARM, Debian 13, Fedora 45 (Xfce).
 
-**Tested as guests, x86 and x64:** Windows 7 (32 and 64 bits), Windows 10 (32 bits), Windows 11 (64 bits), Linux Mint 27 and Debian 13 KDE (64 bits). The Guest Additions were tried on Windows 11 and Debian.
+**Tested as guests, x86 and x64:** Windows 7 (32 and 64 bits), Windows 8 (64 bits), Windows 10 (32 bits), Windows 11 (64 bits), Linux Mint 27 and Debian 13 KDE (64 bits). The Guest Additions were tried on Windows 11 and Debian.
 
 **Not there yet:** bridged network, saved states, dragging files from the machine to the Mac. The screen of Linux follows the window; the one of Windows for ARM stays at 800x600 until you install the Guest Additions, then you choose the size in its settings, up to 1920x1200. There is no graphics acceleration. "Power off" pulls the plug: shut the system down from inside when you can.
 
@@ -246,7 +246,7 @@ Provato solo su un M2.
 
 **Provati come sistemi ospiti, ARM:** Windows 11 Pro per ARM, Debian 13, Fedora 45 (Xfce).
 
-**Provati come sistemi ospiti, x86 e x64:** Windows 7 (32 e 64 bit), Windows 10 (32 bit), Windows 11 (64 bit), Linux Mint 27 e Debian 13 KDE (64 bit). Le Guest Additions sono state provate su Windows 11 e Debian.
+**Provati come sistemi ospiti, x86 e x64:** Windows 7 (32 e 64 bit), Windows 8 (64 bit), Windows 10 (32 bit), Windows 11 (64 bit), Linux Mint 27 e Debian 13 KDE (64 bit). Le Guest Additions sono state provate su Windows 11 e Debian.
 
 **Cosa manca ancora:** rete con ponte, stati salvati, trascinare file dalla macchina al Mac. Lo schermo di Linux segue la finestra; quello di Windows per ARM resta a 800x600 finché non installi le Guest Additions, poi scegli la misura nelle sue impostazioni, fino a 1920x1200. Non c'è accelerazione grafica. «Spegni» stacca la spina: quando puoi, spegni il sistema dall'interno.
 
