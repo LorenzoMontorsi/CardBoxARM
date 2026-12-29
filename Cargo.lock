@@ -792,6 +792,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cardbox-pc"
+version = "0.2.0"
+dependencies = [
+ "cardbox-core",
+ "cardbox-tpm",
+ "flate2",
+ "libc",
+ "log",
+ "postcard",
+ "serde",
+ "smoltcp",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "cardbox-tpm"
 version = "0.2.0"
 dependencies = [
