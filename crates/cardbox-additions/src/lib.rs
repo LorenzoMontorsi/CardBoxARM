@@ -159,7 +159,6 @@ mod tests {
     /// For each Windows the script chooses, the disc has what it takes.
     #[test]
     fn the_pc_cd_has_what_the_installer_needs() {
-        let has = |name: &str| PC_FILES.iter().any(|f| f.0 == name);
         let find = |name: &str| PC_FILES.iter().find(|f| f.0 == name).expect(name).1;
         let cmd = std::str::from_utf8(find("Installa.cmd")).unwrap();
         assert!(cmd.is_ascii() && !cmd.replace("\r\n", "").contains('\n'));
@@ -203,7 +202,15 @@ mod tests {
                 }
             }
         }
-        assert!(has("windows/redhat-virtio-2019.cer"));
+        // Those who signed the drivers before Windows 10.
+        for year in [2018, 2019] {
+            find(&format!("windows/redhat-virtio-{year}.cer"));
+        }
+        assert!(cmd.contains("redhat-virtio-*.cer"));
+        // The agent for them does not need the Universal CRT.
+        assert!(cmd.contains("LSS 10240 set AGENTS=windows\\before-10\r\n"));
+        let old = find("windows/before-10/spice-vdagent-x64-0.10.0.msi");
+        assert!(!old.windows(11).any(|w| w == b"api-ms-win-"));
         assert!(!find("linux/installa.sh").contains(&b'\r'));
         // The GPL asks for the sources next to the programs.
         for v in ["0.10.0", "0.13.0"] {

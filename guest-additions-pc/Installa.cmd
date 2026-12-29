@@ -37,7 +37,10 @@ if not exist "windows\%DRV%\vioserial\vioser.inf" (
 )
 rem The packages by what they are, not by their version.
 set AGENT=
-for %%m in ("windows\spice-vdagent-%ARCH%-*.msi") do set AGENT=%%~fm
+set AGENTS=windows
+rem The newer agent needs a part of Windows that comes with Windows 10.
+if "%ARCH%"=="x64" if %BUILD% LSS 10240 set AGENTS=windows\before-10
+for %%m in ("%AGENTS%\spice-vdagent-%ARCH%-*.msi") do set AGENT=%%~fm
 set WINFSP=
 for %%m in ("windows\winfsp-*.msi") do set WINFSP=%%~fm
 if not defined AGENT (
@@ -53,8 +56,10 @@ if %BUILD% GEQ 10240 (
     call :check pnputil
 ) else (
     rem Older Windows ask about each signer that is not trusted yet.
-    certutil -addstore -f TrustedPublisher windows\redhat-virtio-2019.cer >nul
-    call :check certutil
+    for %%c in ("windows\redhat-virtio-*.cer") do (
+        certutil -addstore -f TrustedPublisher "%%~fc" >nul
+        call :check certutil
+    )
     for /r "windows\%DRV%" %%i in (*.inf) do (
         pnputil -i -a "%%i"
         call :check "pnputil %%~nxi"

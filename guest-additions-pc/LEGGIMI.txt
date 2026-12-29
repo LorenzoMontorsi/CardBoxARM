@@ -5,8 +5,8 @@ Windows da 7 a 11, a 32 e 64 bit: fai doppio clic su Installa.cmd e conferma.
 Riconosce da solo il sistema e installa:
   - i driver virtio (rete, disco, porta seriale), firmati: non serve la
     modalita' test;
-  - l'agente per gli appunti condivisi e, a 64 bit, per i file trascinati
-    sulla finestra;
+  - l'agente per gli appunti condivisi e, su Windows 10 e 11 a 64 bit, per i
+    file trascinati sulla finestra;
   - su Windows 10 e 11 lo schermo che segue la finestra e le cartelle
     condivise, nell'unita' Z:.
 Alla fine riavvia Windows. Durante l'installazione l'immagine puo' fermarsi
@@ -27,8 +27,9 @@ Licenze (cartella licenze):
   - driver virtio-win, BSD a 3 clausole: 0.1.302 per Windows 10 e 11, 0.1.173
     per Windows 7, 8 e 8.1
     https://github.com/virtio-win/kvm-guest-drivers-windows
-  - vd_agent per Windows, GPL 2 o successiva, con i sorgenti: a 64 bit il fork
-    nefarius 0.13.0, a 32 bit spice-vdagent 0.10.0 (solo appunti)
+  - vd_agent per Windows, GPL 2 o successiva, con i sorgenti: su Windows 10
+    e 11 a 64 bit il fork nefarius 0.13.0, sugli altri spice-vdagent 0.10.0
+    (solo appunti)
     https://github.com/nefarius/vd_agent - https://www.spice-space.org/
   - WinFsp 2.2 - Windows File System Proxy, Copyright (C) Bill Zissimopoulos,
     GPL 3 con eccezione per il software libero
@@ -39,8 +40,8 @@ English
 -------
 Windows 7 to 11, 32 and 64 bits: double-click Installa.cmd and confirm. It
 finds out which Windows it is and installs the signed virtio drivers, the
-agent for the shared clipboard and (64 bits) the files dropped on the window
-and, on Windows 10 and 11, the screen that follows the window and the shared
+agent for the shared clipboard and, on Windows 10 and 11, the files dropped on
+the window (64 bits), the screen that follows the window and the shared
 folders (drive Z:). Then restart Windows; until then the picture may stand
 still.
 Linux: the drivers are already there. From a terminal, in the folder of the
