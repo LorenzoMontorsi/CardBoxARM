@@ -20,13 +20,13 @@ Systems for PCs (x86 and x64) too, translated.
 
 ## ⬇️ Download / Scarica
 
-**EN —** Grab the latest build from the [**v0.2.0 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ARM64 ISO of the system you want.
+**EN —** Grab the latest build from the [**v0.3.0 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ISO of the system you want.
 
-**IT —** Scarica l'ultima build dalla [**release v0.2.0**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO ARM64 del sistema che vuoi.
+**IT —** Scarica l'ultima build dalla [**release v0.3.0**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO del sistema che vuoi.
 
 | Platform / Piattaforma | File | Install / Installazione |
 |---|---|---|
-| Mac, Apple Silicon, macOS 15+ | `CardBox_arm-0.2.0-macos-arm64.zip` | open it and move *CardBox ARM* to Applications / aprilo e sposta *CardBox ARM* in Applicazioni |
+| Mac, Apple Silicon, macOS 15+ | `ARM_x86_x64.dmg` | open it and drag *CardBox ARM* onto Applications / aprilo e trascina *CardBox ARM* su Applicazioni |
 
 - **Not signed with a paid certificate / Non firmato con un certificato a pagamento** — macOS stops it the first time: *System Settings → Privacy & Security → Open Anyway* / la prima volta macOS lo blocca: *Impostazioni di Sistema → Privacy e sicurezza → Apri comunque*.
 
@@ -92,7 +92,7 @@ With [Rust](https://rustup.rs) installed:
 ```sh
 git clone https://github.com/LorenzoMontorsi/CardBoxARM.git
 cd CardBoxARM
-scripts/build-app.sh   # dist/CardBox ARM.app
+scripts/build-dmg.sh   # dist/ARM_x86_x64.dmg
 scripts/check.sh       # all the checks
 ```
 
@@ -204,7 +204,7 @@ Con [Rust](https://rustup.rs) installato:
 ```sh
 git clone https://github.com/LorenzoMontorsi/CardBoxARM.git
 cd CardBoxARM
-scripts/build-app.sh   # dist/CardBox ARM.app
+scripts/build-dmg.sh   # dist/ARM_x86_x64.dmg
 scripts/check.sh       # tutti i controlli
 ```
 
