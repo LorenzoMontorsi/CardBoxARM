@@ -290,3 +290,6 @@ msgstr "Spegni subito"
 
 msgid "Like pulling the plug: work can be lost"
 msgstr "Come staccare la spina: si può perdere lavoro"
+
+msgid "It needs the ISO of ReactOS for PCs (i386)."
+msgstr "Serve l'ISO di ReactOS per PC (i386)."

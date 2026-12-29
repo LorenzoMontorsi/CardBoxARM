@@ -141,6 +141,10 @@ enum X86 {
     Windows8,
     Windows10,
     Windows11,
+    #[value(name = "vista")]
+    WindowsVista,
+    #[value(name = "reactos")]
+    ReactOs,
 }
 
 impl From<X86> for System {
@@ -151,6 +155,8 @@ impl From<X86> for System {
             X86::Windows8 => System::Windows8,
             X86::Windows10 => System::Windows10,
             X86::Windows11 => System::Windows11,
+            X86::WindowsVista => System::WindowsVista,
+            X86::ReactOs => System::ReactOs,
         }
     }
 }

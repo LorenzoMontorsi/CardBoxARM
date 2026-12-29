@@ -743,8 +743,8 @@ export component AppWindow inherits Window {
         // What the chosen system needs to run well.
         function suggest() {
             new-mem.value = min(Form.max-memory, new-os.current-index == 0 ? (new-pc.checked ? 4096 : 2048)
-                : new-os.current-index == 4 ? 2048 : 4096);
-            new-disk.value = new-os.current-index == 0 ? 25 : new-pc.checked && new-os.current-index > 1 ? 40 : 64;
+                : new-os.current-index == 6 ? 1024 : new-os.current-index >= 4 ? 2048 : 4096);
+            new-disk.value = new-os.current-index == 0 ? 25 : new-os.current-index == 6 ? 10 : new-pc.checked && new-os.current-index > 1 ? 40 : 64;
             new-cpus.value = min(Form.max-cpus, new-os.current-index == 0 && !new-pc.checked ? 2 : 4);
         }
         Text {
@@ -767,7 +767,7 @@ export component AppWindow inherits Window {
                 new-os := ComboBox {
                     // In the order of System::ALL.
                     model: new-pc.checked
-                        ? ["Linux", "Windows 11", "Windows 10", "Windows 8.1", "Windows 7"]
+                        ? ["Linux", "Windows 11", "Windows 10", "Windows 8 / 8.1", "Windows 7", "Windows Vista", "ReactOS"]
                         : ["Linux", "Windows 11"];
                     selected => { suggest(); }
                 }
@@ -803,6 +803,7 @@ export component AppWindow inherits Window {
             text: new-pc.checked
                 ? (new-os.current-index == 1
                     ? @tr("With UEFI, Secure Boot and TPM 2.0. It needs the ISO of Windows 11 for PCs (x64).")
+                    : new-os.current-index == 6 ? @tr("It needs the ISO of ReactOS for PCs (i386).")
                     : @tr("It needs an ISO for PCs: 32 and 64 bit ones both work."))
                 : new-os.current-index == 1
                 ? @tr("With UEFI, Secure Boot, TPM 2.0 and devices that Windows already knows. It needs the ISO of Windows 11 for ARM.")

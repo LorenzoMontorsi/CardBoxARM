@@ -14,15 +14,19 @@ pub enum System {
     Windows8,
     Windows10,
     Windows11,
+    WindowsVista,
+    ReactOs,
 }
 
 impl System {
-    pub const ALL: [System; 5] = [
+    pub const ALL: [System; 7] = [
         System::Linux,
         System::Windows11,
         System::Windows10,
         System::Windows8,
         System::Windows7,
+        System::WindowsVista,
+        System::ReactOs,
     ];
 
     /// The kind of system in the definition of the machine: the end of the
@@ -34,13 +38,17 @@ impl System {
             System::Windows8 => "Windows 8 (x86/x64)",
             System::Windows10 => "Windows 10 (x86/x64)",
             System::Windows11 => "Windows 11 (x64)",
+            System::WindowsVista => "Windows Vista (x86/x64)",
+            System::ReactOs => "ReactOS (x86)",
         }
     }
 }
 
 /// Whether the machine is one of these.
 pub fn is_pc(vm: &VmConfig) -> bool {
-    vm.os_type.ends_with("(x86/x64)") || vm.os_type.ends_with("(x64)")
+    ["(x86/x64)", "(x64)", "(x86)"]
+        .iter()
+        .any(|kind| vm.os_type.ends_with(kind))
 }
 
 pub struct NewPc {
