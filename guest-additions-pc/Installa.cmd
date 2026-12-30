@@ -50,7 +50,7 @@ if not defined AGENT (
 echo CardBox ARM Guest Additions: Windows build %BUILD%, %ARCH%
 if not exist "%TO%" mkdir "%TO%"
 
-echo [1/4] Driver VirtIO...
+echo [1/5] Driver VirtIO...
 if %BUILD% GEQ 10240 (
     pnputil /add-driver "windows\%DRV%\*.inf" /subdirs /install
     call :check pnputil
@@ -68,7 +68,7 @@ if %BUILD% GEQ 10240 (
 call :disk
 
 if not exist "windows\%DRV%\viogpudo" goto agent
-echo [2/4] Schermo...
+echo [2/5] Schermo...
 if exist "%TO%\vgpusrv.exe" "%TO%\vgpusrv.exe" -u >nul 2>&1
 taskkill /f /im viogpuap.exe >nul 2>&1
 copy /y "windows\%DRV%\viogpudo\vgpusrv.exe" "%TO%" >nul
@@ -79,12 +79,31 @@ call :check viogpuap
 call :check "vgpusrv -i"
 
 :agent
-echo [3/4] Appunti e file trascinati...
+echo [3/5] Appunti e file trascinati...
 msiexec /i "%AGENT%" /qn /norestart
 call :check spice-vdagent
 
+echo [4/5] Orologio...
+rem The compiler of the .NET Framework, which comes with Windows: 3.5 with
+rem Windows 7, 4 with the later ones.
+set CSC=
+for %%v in (v2.0.50727 v3.5 v4.0.30319) do if exist "%SystemRoot%\Microsoft.NET\Framework\%%v\csc.exe" set CSC=%SystemRoot%\Microsoft.NET\Framework\%%v\csc.exe
+if not defined CSC (
+    echo   Senza .NET Framework: dopo una sospensione l'ora va regolata a mano.
+    goto folders
+)
+net stop CardBoxClock >nul 2>&1
+"%CSC%" /nologo /target:winexe /optimize /out:"%TO%\CardBoxClock.exe" windows\CardBoxClock.cs
+call :check csc
+sc create CardBoxClock binPath= "\"%TO%\CardBoxClock.exe\"" start= auto DisplayName= "CardBox - Orologio" >nul
+if errorlevel 1 if not errorlevel 1073 call :check "sc create"
+net start CardBoxClock >nul
+call :check CardBoxClock
+
+:folders
+
 if not exist "windows\%DRV%\viofs" goto done
-echo [4/4] Cartelle condivise...
+echo [5/5] Cartelle condivise...
 sc stop VirtioFsSvc >nul 2>&1
 msiexec /i "%WINFSP%" /qn /norestart
 call :check winfsp

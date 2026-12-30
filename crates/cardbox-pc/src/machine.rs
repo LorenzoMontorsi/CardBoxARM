@@ -50,7 +50,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Bytes waiting to be received by the guest on COM1.
 pub type SerialInput = Arc<Mutex<VecDeque<u8>>>;
@@ -1119,6 +1119,7 @@ impl Machine {
             let (f, irq) = virtio::console_pci_function(bars, irq, apic_sink.clone());
             pci.add(AGENT_DEV, 0, f);
             let console = VirtioConsole::new(mem.clone(), irq, opts.agent.clone());
+            console.set_local(cfg.local_clock());
             let handle = console.agent(flags.paused.clone());
             mmio_views.push(MmioRange {
                 base,
@@ -1377,10 +1378,32 @@ impl Machine {
         // The backends trace the state of the processors when kicked.
         let trace = log::log_enabled!(log::Level::Trace).then(|| self.kick_all());
         let serial = self.serial.clone();
+        let agent = self.agent.clone();
+        // The clocks of the guest stand still while the host sleeps, as
+        // `Instant` does.
+        let start = Instant::now();
+        let ahead = move || {
+            let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+            time.unwrap_or_default().saturating_sub(start.elapsed())
+        };
         let handle = std::thread::Builder::new()
             .name("cardbox-timer".into())
             .spawn(move || {
                 let mut traced = Instant::now();
+                let (mut checked, mut usual) = (Instant::now(), ahead());
+                let mut check_time = || {
+                    if checked.elapsed() > Duration::from_secs(1) {
+                        checked = Instant::now();
+                        let now = ahead();
+                        if now.abs_diff(usual) > Duration::from_millis(500) {
+                            log::info!("the host slept, or its clock changed");
+                            usual = now;
+                            if let Some(agent) = &agent {
+                                agent.tell_time();
+                            }
+                        }
+                    }
+                };
                 while !s.load(Ordering::SeqCst) {
                     match &trace {
                         Some(kick_all) if traced.elapsed() > Duration::from_secs(3) => {
@@ -1389,6 +1412,7 @@ impl Machine {
                         }
                         _ => {}
                     }
+                    check_time();
                     serial.poll(); // host input may have arrived
                     if chipset.interrupt_pending() {
                         kicker();

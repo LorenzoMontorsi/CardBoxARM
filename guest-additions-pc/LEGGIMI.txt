@@ -7,6 +7,8 @@ Riconosce da solo il sistema e installa:
     modalita' test;
   - l'agente per gli appunti condivisi e, su Windows 10 e 11 a 64 bit, per i
     file trascinati sulla finestra;
+  - il servizio che rimette l'ora giusta dopo una sospensione della macchina o
+    lo stop del Mac: Installa.cmd lo compila da windows\CardBoxClock.cs;
   - su Windows 10 e 11 lo schermo che segue la finestra e le cartelle
     condivise, nell'unita' Z:.
 Alla fine riavvia Windows. Durante l'installazione l'immagine puo' fermarsi
@@ -42,7 +44,8 @@ Windows 7 to 11, 32 and 64 bits: double-click Installa.cmd and confirm. It
 finds out which Windows it is and installs the signed virtio drivers, the
 agent for the shared clipboard and, on Windows 10 and 11, the files dropped on
 the window (64 bits), the screen that follows the window and the shared
-folders (drive Z:). Then restart Windows; until then the picture may stand
+folders (drive Z:), and a small service that sets the clock after the machine
+was suspended or the Mac asleep. Then restart Windows; until then the picture may stand
 still.
 Linux: the drivers are already there. From a terminal, in the folder of the
 CD, "sudo sh linux/installa.sh" installs the agent from the packages of the

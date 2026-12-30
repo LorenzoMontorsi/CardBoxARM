@@ -212,6 +212,13 @@ mod tests {
         let old = find("windows/before-10/spice-vdagent-x64-0.10.0.msi");
         assert!(!old.windows(11).any(|w| w == b"api-ms-win-"));
         assert!(!find("linux/installa.sh").contains(&b'\r'));
+        // What sets the clock after a pause.
+        assert!(cmd.contains("windows\\CardBoxClock.cs"));
+        for file in ["windows/CardBoxClock.cs", "linux/cardbox-clock"] {
+            let text = std::str::from_utf8(find(file)).unwrap();
+            assert!(text.is_ascii() && text.contains("org.cardbox.time"));
+        }
+        assert!(!find("linux/cardbox-clock").contains(&b'\r'));
         // The GPL asks for the sources next to the programs.
         for v in ["0.10.0", "0.13.0"] {
             find(&format!("licenze/vdagent-win-{v}.tar.xz"));
