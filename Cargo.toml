@@ -3,18 +3,18 @@ resolver = "2"
 members = ["crates/cardbox-core", "crates/cardbox-tpm", "crates/cardbox-vmm", "crates/cardbox-pc", "crates/cardbox-arm", "crates/cardbox-gui", "crates/cardbox-additions"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/LorenzoMontorsi/CardBoxARM"
 
 [workspace.dependencies]
-cardbox-additions = { version = "0.4.0", path = "crates/cardbox-additions" }
-cardbox-core = { version = "0.4.0", path = "crates/cardbox-core" }
-cardbox-pc = { version = "0.4.0", path = "crates/cardbox-pc" }
-cardbox-tpm = { version = "0.4.0", path = "crates/cardbox-tpm" }
-cardbox-arm = { version = "0.4.0", path = "crates/cardbox-arm" }
-cardbox-vmm = { version = "0.4.0", path = "crates/cardbox-vmm" }
+cardbox-additions = { version = "0.4.1", path = "crates/cardbox-additions" }
+cardbox-core = { version = "0.4.1", path = "crates/cardbox-core" }
+cardbox-pc = { version = "0.4.1", path = "crates/cardbox-pc" }
+cardbox-tpm = { version = "0.4.1", path = "crates/cardbox-tpm" }
+cardbox-arm = { version = "0.4.1", path = "crates/cardbox-arm" }
+cardbox-vmm = { version = "0.4.1", path = "crates/cardbox-vmm" }
 
 # The big number arithmetic of the virtual TPM is unusable without this.
 [profile.dev.package.num-bigint]

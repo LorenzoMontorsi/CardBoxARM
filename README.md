@@ -20,9 +20,9 @@ Systems for PCs (x86 and x64) too, translated.
 
 ## ⬇️ Download / Scarica
 
-**EN —** Grab the latest build from the [**v0.4.0 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ISO of the system you want.
+**EN —** Grab the latest build from the [**v0.4.1 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ISO of the system you want.
 
-**IT —** Scarica l'ultima build dalla [**release v0.4.0**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO del sistema che vuoi.
+**IT —** Scarica l'ultima build dalla [**release v0.4.1**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO del sistema che vuoi.
 
 | Platform / Piattaforma | File | Install / Installazione |
 |---|---|---|
@@ -78,7 +78,7 @@ Systems for PCs (x86 and x64) too, translated.
 1. **Create** a machine with *New*: choose the system, its ISO, memory and disk. For a system of PCs tick *The operating system is 32 or 64 bit (x86 or x64)*; without the tick the ISO must be for ARM64.
 2. **Start** it with *Start* and install the system in the window.
 3. **Eject** the ISO in the settings once the system is installed.
-4. **Guest Additions**, for shared folders, clipboard and dropped files: with the machine off, press *Guest Additions* in the settings, under *CD/DVD*, then start it.
+4. **Guest Additions**, for shared folders, clipboard and dropped files: with the machine off, press *Guest Additions* in the settings, under *CD/DVD*, and *Turn on the clipboard* if you want to copy and paste; then start it.
    - **Windows:** open the CD, double-click `Installa.cmd`, then restart. The folders are in drive `Z:`, and dropped files in *Downloads*. The drivers are signed by Microsoft: no test mode.
    - **Linux:** run `sudo sh linux/installa.sh` from the CD, then log out and in. The folders are in `/media/cardbox`.
 
@@ -193,7 +193,7 @@ Tested on an M2 only.
 1. **Crea** una macchina con *Nuova*: scegli il sistema, la sua ISO, memoria e disco. Per un sistema per PC spunta *Il sistema operativo è a 32 o 64 bit (x86 o x64)*; senza la spunta la ISO deve essere per ARM64.
 2. **Avvia** e installa il sistema nella finestra.
 3. **Espelli** la ISO dalle impostazioni, a sistema installato.
-4. **Guest Additions**, per cartelle, appunti e file trascinati: a macchina spenta premi *Guest Additions* nelle impostazioni, alla voce *CD/DVD*, poi avviala.
+4. **Guest Additions**, per cartelle, appunti e file trascinati: a macchina spenta premi *Guest Additions* nelle impostazioni, alla voce *CD/DVD*, e *Attiva gli appunti* se vuoi il copia e incolla; poi avviala.
    - **Windows:** apri il CD, fai doppio clic su `Installa.cmd` e poi riavvia. Le cartelle sono nell'unità `Z:`, i file trascinati in *Download*. I driver sono firmati da Microsoft: niente modalità test.
    - **Linux:** lancia `sudo sh linux/installa.sh` dal CD, poi esci e rientra nella sessione. Le cartelle sono in `/media/cardbox`.
 
