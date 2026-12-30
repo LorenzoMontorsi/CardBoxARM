@@ -60,6 +60,9 @@ struct RunningVm {
     stdin: Option<ChildStdin>,
 }
 
+/// The machines: whether each runs, and whether it is suspended.
+type Seen = Vec<(String, bool, bool)>;
+
 struct State {
     manager: VmManager,
     vms: Vec<VmConfig>,
@@ -74,7 +77,7 @@ struct State {
     new_iso: Option<PathBuf>,
     /// The machines and whether each runs, as last shown, and when the
     /// folder is next checked for changes made outside the manager.
-    seen: Vec<(String, bool)>,
+    seen: Seen,
     next_check: Instant,
 }
 
@@ -90,6 +93,21 @@ fn program(name: &str) -> Result<PathBuf> {
         bail!(tr!("{} non trovato", "{} not found", path.display()));
     }
     Ok(path)
+}
+
+/// The CD of the Guest Additions. It is inside `cardbox_arm`, which writes
+/// it: with another copy in this program the app would be much larger.
+fn additions(m: &VmManager, pc: bool) -> Result<PathBuf> {
+    let mut cmd = Command::new(program("cardbox_arm")?);
+    cmd.arg("--home").arg(m.home()).arg("additions");
+    if pc {
+        cmd.arg("--pc");
+    }
+    let out = cmd.stdin(Stdio::null()).output()?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim_end().into())
 }
 
 fn human(bytes: u64) -> String {
@@ -152,6 +170,7 @@ impl State {
 
     fn item(&self, cfg: &VmConfig) -> VmItem {
         let running = self.is_running(&cfg.name);
+        let suspended = self.manager.has_saved_state(&cfg.name);
         let windows = cfg.os_type == machine::WINDOWS;
         let pc = pc::is_pc(cfg);
         let dir = self.manager.vm_dir(&cfg.name);
@@ -202,11 +221,14 @@ impl State {
             pc,
             state: if running {
                 tr!("In esecuzione", "Running")
+            } else if suspended {
+                tr!("Sospesa", "Suspended")
             } else {
                 tr!("Spenta", "Off")
             }
             .into(),
             running,
+            suspended,
             cd: cfg.cdrom.is_some(),
             memory: cfg.memory_mb as i32,
             cpus: cfg.cpus as i32,
@@ -266,9 +288,12 @@ impl State {
         }
     }
 
-    fn state_of(&self, vms: &[VmConfig]) -> Vec<(String, bool)> {
+    fn state_of(&self, vms: &[VmConfig]) -> Seen {
         vms.iter()
-            .map(|c| (c.name.clone(), self.is_running(&c.name)))
+            .map(|c| {
+                let suspended = self.manager.has_saved_state(&c.name);
+                (c.name.clone(), self.is_running(&c.name), suspended)
+            })
             .collect()
     }
 
@@ -302,9 +327,18 @@ impl State {
         } else {
             self.fill_snapshots(ui);
             // A machine that started or stopped locks or unlocks its settings.
-            let locked = self.selected(ui).is_some_and(|c| self.is_running(&c.name));
-            ui.global::<Form>().set_locked(locked);
+            if let Some(c) = self.selected(ui) {
+                self.lock_form(ui, &c.name);
+            }
         }
+    }
+
+    fn lock_form(&self, ui: &AppWindow, name: &str) {
+        let form = ui.global::<Form>();
+        let running = self.is_running(name);
+        let suspended = !running && self.manager.has_saved_state(name);
+        form.set_locked(running || suspended);
+        form.set_suspended(suspended);
     }
 
     fn fill_snapshots(&self, ui: &AppWindow) {
@@ -328,7 +362,7 @@ impl State {
             ui.set_console_text("".into());
             return;
         };
-        ui.global::<Form>().set_locked(self.is_running(&cfg.name));
+        self.lock_form(ui, &cfg.name);
         let draft = form::Draft::new(cfg.clone());
         draft.load(ui, &self.manager);
         self.draft = Some(draft);
@@ -421,6 +455,9 @@ impl State {
             .map(|(name, st)| {
                 self.running.remove(&name);
                 let msg = match st.code() {
+                    Some(0) if self.manager.has_saved_state(&name) => {
+                        tr!("'{name}' è sospesa.", "'{name}' is suspended.")
+                    }
                     Some(0) => tr!("'{name}' si è spenta.", "'{name}' powered off."),
                     Some(c) => tr!(
                         "'{name}' si è spenta (codice {c}).",
@@ -650,6 +687,32 @@ fn connect(ui: &AppWindow, manager: VmManager) -> (Rc<RefCell<State>>, Timer) {
         report(&ui, r);
     });
 
+    handler!(ui, on_suspend_vm, |st, ui, i: i32| {
+        let r = st.selected_index(i).and_then(|cfg| {
+            machine::request_suspend(&st.manager, &cfg)?;
+            Ok(tr!(
+                "Sospensione di '{}'...",
+                "Suspending '{}'...",
+                cfg.name
+            ))
+        });
+        report(&ui, r);
+    });
+
+    handler!(ui, on_discard_state, |st, ui, i: i32| {
+        let r = st.selected_index(i).and_then(|cfg| {
+            st.manager.discard_saved_state(&cfg.name)?;
+            Ok(tr!(
+                "Stato di '{}' eliminato.",
+                "State of '{}' discarded.",
+                cfg.name
+            ))
+        });
+        ui.set_show_discard(false);
+        st.reload(&ui, None);
+        report(&ui, r);
+    });
+
     handler!(ui, on_delete_vm, |st, ui, i: i32| {
         let r = st.selected_index(i).and_then(|cfg| {
             st.check_not_copied(&cfg.name)?;
@@ -732,7 +795,8 @@ fn connect(ui: &AppWindow, manager: VmManager) -> (Rc<RefCell<State>>, Timer) {
         Ok(())
     });
     edit!(on_add_additions, |cfg, m| {
-        machine::insert_additions(m, cfg)
+        cfg.cdrom = Some(additions(m, pc::is_pc(cfg))?);
+        Ok(())
     });
     edit!(on_remove_folder, |cfg, _m, i: i32| {
         cfg.shared_folders.remove(i as usize);
@@ -947,6 +1011,15 @@ fn connect(ui: &AppWindow, manager: VmManager) -> (Rc<RefCell<State>>, Timer) {
             }
             if let Some(msg) = ended.last() {
                 status(&ui, msg, false);
+            }
+            for name in st.running.keys() {
+                if let Some(e) = machine::take_suspend_error(&st.manager, name) {
+                    let msg = tr!(
+                        "Impossibile sospendere '{name}': {e}",
+                        "Cannot suspend '{name}': {e}"
+                    );
+                    status(&ui, &msg, true);
+                }
             }
             let copied = match &st.copying {
                 Some((_, result)) => match result.try_recv() {
@@ -1262,9 +1335,45 @@ mod tests {
                 .count()
         };
         assert_eq!(windows(), 1, "the window of the machine");
+        let write_to = |text: &str| ui.invoke_send_input(0, text.into());
         ui.set_tab(1);
         run(300);
         draw("ui-6-accesa");
+        // Suspended, it goes on: what it had in memory is still there.
+        write_to("root\n");
+        run(3000);
+        write_to("echo $((6*7)) > /tmp/n\n");
+        run(1000);
+        click(373.0, 35.0); // Sospendi
+        wait("suspended", 30, &|| !running("Alpine"));
+        run(2500);
+        assert_eq!(windows(), 0, "the window goes with the machine");
+        draw("ui-6-sospesa");
+        assert!(state.borrow().manager.has_saved_state("Alpine"));
+        click(127.0, 35.0); // Riprendi
+        wait("resumed", 30, &|| {
+            write_to("echo risposta $(cat /tmp/n)\n");
+            run(1000);
+            ui.get_console_text().contains("risposta 42")
+        });
+        assert!(!state.borrow().manager.has_saved_state("Alpine"));
+        assert_eq!(windows(), 1, "the window comes back");
+        draw("ui-6-ripresa");
+        // And again, to throw the state away.
+        click(373.0, 35.0);
+        wait("suspended", 30, &|| !running("Alpine"));
+        run(2500);
+        click(373.0, 35.0); // Elimina stato
+        draw("ui-6-elimina-stato");
+        click(690.0, 372.0);
+        assert!(
+            !state.borrow().manager.has_saved_state("Alpine"),
+            "{}",
+            ui.get_status_text()
+        );
+        click(127.0, 35.0);
+        run(3000);
+        assert!(running("Alpine"), "{}", ui.get_status_text());
         click(291.0, 35.0); // Spegni
         wait("powered off", 10, &|| !running("Alpine"));
         run(2500);

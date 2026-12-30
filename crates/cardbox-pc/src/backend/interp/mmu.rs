@@ -711,11 +711,11 @@ impl Interpreter {
         self.read_as(la, n, self.cpl == 3)
     }
 
-    /// Reads what an atomic instruction is going to write. Across 16 bytes
+    /// Reads what an atomic instruction is going to write. Across two pages
     /// (nobody should) it is not atomic.
     #[cold]
     fn read_atomic(&mut self, la: u64, n: u32) -> R<u64> {
-        if (la & 15) + n as u64 <= 16 {
+        if (la & 0xFFF) + n as u64 <= 4096 {
             if let Some(p) = self.host_part(la, Access::Write, n as usize)? {
                 // SAFETY: in a page of guest memory.
                 let v = unsafe { load(p, n) };

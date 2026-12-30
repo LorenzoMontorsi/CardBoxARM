@@ -20,9 +20,9 @@ Systems for PCs (x86 and x64) too, translated.
 
 ## ⬇️ Download / Scarica
 
-**EN —** Grab the latest build from the [**v0.3.2 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ISO of the system you want.
+**EN —** Grab the latest build from the [**v0.4.0 release**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). The Guest Additions are inside the app: there is nothing else to download, apart from the ISO of the system you want.
 
-**IT —** Scarica l'ultima build dalla [**release v0.3.2**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO del sistema che vuoi.
+**IT —** Scarica l'ultima build dalla [**release v0.4.0**](https://github.com/LorenzoMontorsi/CardBoxARM/releases/latest). Le Guest Additions sono già dentro l'app: non serve scaricare altro, a parte la ISO del sistema che vuoi.
 
 | Platform / Piattaforma | File | Install / Installazione |
 |---|---|---|
@@ -82,6 +82,8 @@ Systems for PCs (x86 and x64) too, translated.
    - **Windows:** open the CD, double-click `Installa.cmd`, then restart. The folders are in drive `Z:`, and dropped files in *Downloads*. The drivers are signed by Microsoft: no test mode.
    - **Linux:** run `sudo sh linux/installa.sh` from the CD, then log out and in. The folders are in `/media/cardbox`.
 
+**Suspend** (x86 and x64 machines) saves what the machine is doing and turns it off: *Resume* goes on from there, with the programs still open. The clock of the system may stay behind by the time spent suspended, until it synchronizes with the Internet.
+
 The interface speaks English and Italian: it starts in the language of the Mac, and you can change it at the bottom right.
 
 <details>
@@ -109,6 +111,7 @@ cardbox_arm create Win11 --windows --memory 4096 --cpus 4 --disk-size 65536 --is
 cardbox_arm create Win7 --x86 windows7 --memory 2048 --cpus 4 --disk-size 40960 --iso win7.iso
 cardbox_arm start Debian      # the serial console is here; Ctrl-] powers off
 cardbox_arm view Debian       # opens the window
+cardbox_arm suspend Win7      # start goes on from there; discard forgets it
 cardbox_arm share Debian ~/Documents --read-only
 cardbox_arm clipboard Debian both
 cardbox_arm cdrom Debian --additions   # the CD of the Guest Additions
@@ -134,9 +137,9 @@ Tested on an M2 only.
 
 **Tested as guests, ARM:** Windows 11 Pro for ARM, Debian 13, Fedora 45 (Xfce).
 
-**Tested as guests, x86 and x64:** Windows Vista (32 bits), Windows 7 (32 and 64 bits), Windows 8 and 8.1 (64 bits), Windows 10 (32 bits), Windows 11 (64 bits), ReactOS 0.4.16 (32 bits), Linux Mint 27 and Debian 13 KDE (64 bits). The Guest Additions were tried on Windows 8, 8.1 and 11 and on Debian; there are none for Windows Vista and ReactOS.
+**Tested as guests, x86 and x64:** Windows Vista (32 bits), Windows 7 (32 and 64 bits), Windows 8 and 8.1 (64 bits), Windows 10 (32 bits), Windows 11 (64 bits), ReactOS 0.4.16 (32 bits), Linux Mint 27 and Debian 13 KDE (64 bits). The Guest Additions were tried on Windows 7, 8, 8.1, 10 and 11 and on Debian; there are none for Windows Vista and ReactOS.
 
-**Not there yet:** bridged network, saved states, dragging files from the machine to the Mac. The screen of Linux follows the window; the one of Windows for ARM stays at 800x600 until you install the Guest Additions, then you choose the size in its settings, up to 1920x1200. There is no graphics acceleration. "Power off" pulls the plug: shut the system down from inside when you can.
+**Not there yet:** bridged network, suspending ARM machines, dragging files from the machine to the Mac. The screen of Linux follows the window; the one of Windows for ARM stays at 800x600 until you install the Guest Additions, then you choose the size in its settings, up to 1920x1200. There is no graphics acceleration. "Power off" pulls the plug: shut the system down from inside when you can.
 
 ## License
 
@@ -194,6 +197,8 @@ Tested on an M2 only.
    - **Windows:** apri il CD, fai doppio clic su `Installa.cmd` e poi riavvia. Le cartelle sono nell'unità `Z:`, i file trascinati in *Download*. I driver sono firmati da Microsoft: niente modalità test.
    - **Linux:** lancia `sudo sh linux/installa.sh` dal CD, poi esci e rientra nella sessione. Le cartelle sono in `/media/cardbox`.
 
+**Sospendi** (macchine x86 e x64) salva quello che la macchina sta facendo e la spegne: con *Riprendi* riparte da lì, con i programmi ancora aperti. L'orologio del sistema può restare indietro del tempo passato in sospensione, finché non si sincronizza con Internet.
+
 L'interfaccia è in italiano e in inglese: parte nella lingua del Mac, e la cambi in basso a destra.
 
 <details>
@@ -221,6 +226,7 @@ cardbox_arm create Win11 --windows --memory 4096 --cpus 4 --disk-size 65536 --is
 cardbox_arm create Win7 --x86 windows7 --memory 2048 --cpus 4 --disk-size 40960 --iso win7.iso
 cardbox_arm start Debian      # la console seriale è qui; Ctrl-] spegne
 cardbox_arm view Debian       # apre la finestra
+cardbox_arm suspend Win7      # start riparte da lì; discard lo dimentica
 cardbox_arm share Debian ~/Documents --read-only
 cardbox_arm clipboard Debian both
 cardbox_arm cdrom Debian --additions   # il CD delle Guest Additions
@@ -246,9 +252,9 @@ Provato solo su un M2.
 
 **Provati come sistemi ospiti, ARM:** Windows 11 Pro per ARM, Debian 13, Fedora 45 (Xfce).
 
-**Provati come sistemi ospiti, x86 e x64:** Windows Vista (32 bit), Windows 7 (32 e 64 bit), Windows 8 e 8.1 (64 bit), Windows 10 (32 bit), Windows 11 (64 bit), ReactOS 0.4.16 (32 bit), Linux Mint 27 e Debian 13 KDE (64 bit). Le Guest Additions sono state provate su Windows 8, 8.1 e 11 e su Debian; per Windows Vista e ReactOS non ci sono.
+**Provati come sistemi ospiti, x86 e x64:** Windows Vista (32 bit), Windows 7 (32 e 64 bit), Windows 8 e 8.1 (64 bit), Windows 10 (32 bit), Windows 11 (64 bit), ReactOS 0.4.16 (32 bit), Linux Mint 27 e Debian 13 KDE (64 bit). Le Guest Additions sono state provate su Windows 7, 8, 8.1, 10 e 11 e su Debian; per Windows Vista e ReactOS non ci sono.
 
-**Cosa manca ancora:** rete con ponte, stati salvati, trascinare file dalla macchina al Mac. Lo schermo di Linux segue la finestra; quello di Windows per ARM resta a 800x600 finché non installi le Guest Additions, poi scegli la misura nelle sue impostazioni, fino a 1920x1200. Non c'è accelerazione grafica. «Spegni» stacca la spina: quando puoi, spegni il sistema dall'interno.
+**Cosa manca ancora:** rete con ponte, sospendere le macchine ARM, trascinare file dalla macchina al Mac. Lo schermo di Linux segue la finestra; quello di Windows per ARM resta a 800x600 finché non installi le Guest Additions, poi scegli la misura nelle sue impostazioni, fino a 1920x1200. Non c'è accelerazione grafica. «Spegni» stacca la spina: quando puoi, spegni il sistema dall'interno.
 
 ## Licenza
 

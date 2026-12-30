@@ -293,3 +293,24 @@ msgstr "Come staccare la spina: si può perdere lavoro"
 
 msgid "It needs the ISO of ReactOS for PCs (i386)."
 msgstr "Serve l'ISO di ReactOS per PC (i386)."
+
+msgid "The machine is suspended: to change the settings, resume it and power it off, or discard its state."
+msgstr "La macchina è sospesa: per cambiare le impostazioni riprendila e spegnila, oppure elimina lo stato."
+
+msgid "Resume"
+msgstr "Riprendi"
+
+msgid "Suspend"
+msgstr "Sospendi"
+
+msgid "Discard state"
+msgstr "Elimina stato"
+
+msgid "Discard the state of “{}”?"
+msgstr "Eliminare lo stato di «{}»?"
+
+msgid "The machine will start from scratch, as after a power cut: work that was not saved is lost."
+msgstr "La macchina ripartirà da capo, come dopo un'interruzione di corrente: il lavoro non salvato va perso."
+
+msgid "It goes on from here when you start it again"
+msgstr "Riparte da qui quando la riavvii"

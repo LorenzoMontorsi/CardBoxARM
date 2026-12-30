@@ -6,7 +6,7 @@ use super::*;
 ///
 /// # Safety
 /// `p` is aligned and points to 16 writable bytes.
-unsafe fn exchange_16(p: *mut u8, old: u128, new: u128) -> u128 {
+pub(super) unsafe fn exchange_16(p: *mut u8, old: u128, new: u128) -> u128 {
     #[cfg(target_arch = "aarch64")]
     unsafe {
         let (mut lo, mut hi) = (old as u64, (old >> 64) as u64);

@@ -5,7 +5,7 @@ use super::*;
 
 /// The model-specific registers with an effect here, and the values
 /// written to the others.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Msrs {
     star: u64,
     lstar: u64,

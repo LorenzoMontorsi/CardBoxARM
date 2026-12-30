@@ -4,7 +4,7 @@
 
 use cardbox_core::disk::{DiskFormat, create_disk, open_disk};
 use cardbox_core::{Accel, Firmware, VmConfig};
-use cardbox_pc::{Machine, MachineOptions, StopReason};
+use cardbox_pc::{AfterSave, Machine, MachineOptions, StopReason};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -122,6 +122,75 @@ fn run(firmware: Firmware) {
     );
     let regs = report.registers.unwrap();
     assert_eq!(regs.cs, 0x08, "stopped in the 32-bit code segment");
+}
+
+/// A guest that counts on COM1 is suspended twice, and each time another
+/// machine goes on: no number is missing or repeated.
+#[test]
+fn a_suspended_machine_goes_on() {
+    let code = [
+        0x31, 0xDB, // xor bx, bx
+        0xBA, 0xF8, 0x03, // mov dx, 0x3f8
+        0x43, // 1: inc bx
+        0x88, 0xD8, 0xEE, // mov al, bl; out dx, al
+        0x88, 0xF8, 0xEE, // mov al, bh; out dx, al
+        0xB9, 0x00, 0x20, 0xE2, 0xFE, // mov cx, 0x2000; loop $
+        0x81, 0xFB, 0x70, 0x17, // cmp bx, 6000
+        0x75, 0xEE, // jne 1b
+        0x30, 0xC0, 0xE6, 0xF4, // xor al, al; out 0xf4, al
+        0xF4, // hlt
+    ];
+    let mut sector = vec![0; 512];
+    sector[..code.len()].copy_from_slice(&code);
+    sector[510..].copy_from_slice(&[0x55, 0xAA]);
+    let dir = tempfile::tempdir().unwrap();
+    let (path, state) = (dir.path().join("n.img"), dir.path().join("state"));
+    create_disk(&path, 1 << 20, DiskFormat::Raw).unwrap();
+    open_disk(&path, false)
+        .unwrap()
+        .write_sectors(0, &sector)
+        .unwrap();
+    let mut cfg = VmConfig::new("n");
+    cfg.memory_mb = 8;
+    cfg.cpus = 2;
+    let out = Capture::default();
+    for round in 0..3 {
+        let opts = MachineOptions::new(Box::new(out.clone()))
+            .with_accel(Accel::Interp)
+            .with_firmware(Firmware::Direct);
+        let disk = open_disk(&path, false).unwrap();
+        let mut m = Machine::new(&cfg, vec![(0, disk)], None, opts).unwrap();
+        if round > 0 {
+            m.restore_state(&state).unwrap();
+        }
+        let (stop, saver, to) = (m.stop_handle(), out.clone(), state.clone());
+        let before = out.0.lock().unwrap().len();
+        let other = std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            while round < 2 && saver.0.lock().unwrap().len() < before + 3000 {
+                assert!(start.elapsed().as_secs() < 30, "it does not count");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            if round < 2 {
+                let done = stop.save_state(to, AfterSave::Stop, None);
+                done.recv().unwrap().unwrap();
+            }
+        });
+        let reason = m.run().unwrap().reason;
+        other.join().unwrap();
+        let expected = if round < 2 {
+            StopReason::Saved
+        } else {
+            StopReason::GuestExit(0)
+        };
+        assert_eq!(reason, expected);
+    }
+    let out = out.0.lock().unwrap();
+    let numbers: Vec<u16> = out
+        .chunks(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    assert!(numbers.iter().copied().eq(1..=6000));
 }
 
 #[test]

@@ -17,6 +17,7 @@ global Icons {
     // SVG paths in a 24x24 box, drawn as strokes.
     out property <string> power: "M12 3v8.5 M7.2 6.3a8 8 0 1 0 9.6 0";
     out property <string> plug: "M13 3L5.5 13.5h6L11 21l7.5-10.5h-6z";
+    out property <string> pause: "M9 5.5v13 M15 5.5v13";
     out property <string> keyboard: "M4.5 6h15a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M6.5 10h.01 M10.2 10h.01 M13.8 10h.01 M17.5 10h.01 M8 14h8";
     out property <string> expand: "M4.5 9v-4.5h4.5 M19.5 9v-4.5h-4.5 M4.5 15v4.5h4.5 M19.5 15v4.5h-4.5";
     out property <string> shrink: "M9 4.5v4.5h-4.5 M15 4.5v4.5h4.5 M9 19.5v-4.5h-4.5 M15 19.5v-4.5h4.5";
@@ -192,6 +193,8 @@ export component VmWindow inherits Window {
     // Wheel motion, positive away from the user.
     callback wheel(length);
     callback power-off();
+    in property <bool> can-suspend;
+    callback suspend();
     // Key combinations the host keeps for itself: 0 Ctrl+Alt+Del,
     // 1 Alt+Tab, 2 Alt+F4, 3 Windows, 4 Print Screen.
     callback send-keys(int);
@@ -430,6 +433,16 @@ export component VmWindow inherits Window {
         rest-y: pill.y + pill.height + 8px;
         width: 300px;
         x: max(8px, min(parent.width - self.width - 8px, pill.x + b-power.x + b-power.width / 2 - self.width / 2));
+        if root.can-suspend: MenuRow {
+            icon: Icons.pause;
+            text: @tr("Suspend");
+            hint: @tr("It goes on from here when you start it again");
+            clicked => {
+                root.menu = 0;
+                root.suspend();
+                fs.focus();
+            }
+        }
         MenuRow {
             icon: Icons.plug;
             text: @tr("Power off now");

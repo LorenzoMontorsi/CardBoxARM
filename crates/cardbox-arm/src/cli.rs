@@ -5,12 +5,13 @@ use crate::terminal::{ESCAPE, RawMode};
 use anyhow::{Context, Result, bail};
 use cardbox_arm::boot::{BootConfig, DEFAULT_CMDLINE};
 use cardbox_arm::machine::{
-    self, NewBoot, NewMachine, STOP_REQUEST, WINDOWS, find, find_iso, get, request_stop,
+    self, NewBoot, NewMachine, STOP_REQUEST, SUSPEND_ERROR, SUSPEND_REQUEST, WINDOWS, find,
+    find_iso, get, request_stop,
 };
 use cardbox_arm::pc::{self, NewPc, System};
 use cardbox_core::{ClipboardMode, NetAttachment, Resolution, VmConfig, VmLock, VmManager};
 use cardbox_pc::screen::PcScreen;
-use cardbox_pc::{Machine, MachineOptions, StopReason};
+use cardbox_pc::{AfterSave, Machine, MachineOptions, StopReason};
 use cardbox_vmm::machine_arm::viewer::{AgentSync, ArmAgent, ArmScreens, ArmViewer, GuestScreen};
 use cardbox_vmm::machine_arm::{
     ArmAudio, ArmBoot, ArmConfig, ArmDevices, ArmDisk, ArmMachine, ArmStop, MAX_CPUS,
@@ -102,6 +103,12 @@ enum Command {
         #[arg(long, conflicts_with_all = ["iso", "eject"])]
         additions: bool,
     },
+    /// Write the CD of the Guest Additions and tell where it is.
+    Additions {
+        /// The one for x86 and x64 systems.
+        #[arg(long)]
+        pc: bool,
+    },
     /// Show, add or remove the folders that a machine sees.
     Share {
         vm: String,
@@ -128,6 +135,12 @@ enum Command {
     View { vm: String },
     /// Power a running machine off at once, as by pulling the plug.
     Stop { vm: String },
+    /// Save what a running x86 or x64 machine is doing and stop it: `start`
+    /// goes on from there.
+    Suspend { vm: String },
+    /// Forget the saved state of a suspended machine: it starts from scratch,
+    /// as after a power cut.
+    Discard { vm: String },
     /// Copy a machine that is off, with its disks.
     Clone { vm: String, name: String },
     /// Delete a machine and the disks in its folder.
@@ -177,6 +190,8 @@ pub fn run() -> Result<()> {
             for vm in machine::list(&m)? {
                 let state = if m.is_running(&vm.name) {
                     "running"
+                } else if m.has_saved_state(&vm.name) {
+                    "suspended"
                 } else {
                     "off"
                 };
@@ -267,6 +282,10 @@ pub fn run() -> Result<()> {
             }
             Ok(m.save(&vm)?)
         }
+        Command::Additions { pc } => {
+            println!("{}", machine::additions(&m, pc)?.display());
+            Ok(())
+        }
         Command::Share {
             vm,
             folder,
@@ -335,6 +354,24 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
+        Command::Suspend { vm } => {
+            let vm = get(&m, &vm)?;
+            machine::request_suspend(&m, &vm)?;
+            while m.is_running(&vm.name) {
+                if let Some(e) = machine::take_suspend_error(&m, &vm.name) {
+                    bail!("cannot suspend '{}': {e}", vm.name);
+                }
+                std::thread::sleep(POLL / 4);
+            }
+            if !m.has_saved_state(&vm.name) {
+                bail!("'{}' powered off before it was suspended", vm.name);
+            }
+            Ok(())
+        }
+        Command::Discard { vm } => {
+            let vm = get(&m, &vm)?;
+            Ok(m.discard_saved_state(&vm.name)?)
+        }
         Command::Clone { vm, name } => machine::clone(&m, &vm, &name).map(drop),
         Command::Delete { vm } => {
             let vm = get(&m, &vm)?;
@@ -389,13 +426,15 @@ struct Current {
     /// To its serial port.
     send: Box<dyn Fn(&[u8]) + Send>,
     stop: Box<dyn Fn() + Send>,
+    /// Writes its state and stops it.
+    suspend: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
 }
 
 /// What a machine shares with the terminal and with its window.
 struct Session<'a> {
     name: &'a str,
     windows: bool,
-    request: PathBuf,
+    dir: PathBuf,
     screens: ArmScreens,
     agent: ArmAgent,
     current: Arc<Mutex<Option<Current>>>,
@@ -410,9 +449,10 @@ impl<'a> Session<'a> {
     fn new(m: &VmManager, vm: &'a VmConfig) -> Result<Self> {
         let lock = m.lock(&vm.name)?;
         let dir = m.vm_dir(&vm.name);
-        let request = dir.join(STOP_REQUEST);
         // Left by a request that came too late.
-        let _ = fs::remove_file(&request);
+        for file in [STOP_REQUEST, SUSPEND_REQUEST, SUSPEND_ERROR] {
+            let _ = fs::remove_file(dir.join(file));
+        }
         let screens = ArmScreens::default();
         let agent = ArmAgent::default();
         agent.link.set_mode(vm.clipboard);
@@ -421,7 +461,7 @@ impl<'a> Session<'a> {
         Ok(Session {
             name: &vm.name,
             windows: vm.os_type.contains("Windows"),
-            request,
+            dir,
             screens,
             agent,
             current: Arc::default(),
@@ -457,12 +497,26 @@ impl<'a> Session<'a> {
             }
         };
         spawn_keyboard(self.current.clone(), stop.clone());
-        let request = self.request.clone();
+        let (dir, current) = (self.dir.clone(), self.current.clone());
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(POLL);
-                if fs::remove_file(&request).is_ok() {
+                if fs::remove_file(dir.join(STOP_REQUEST)).is_ok() {
                     stop();
+                }
+                if fs::remove_file(dir.join(SUSPEND_REQUEST)).is_ok() {
+                    let suspend = current
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .and_then(|c| c.suspend.clone());
+                    let result = suspend
+                        .context("this machine cannot be suspended")
+                        .and_then(|suspend| suspend());
+                    if let Err(e) = result {
+                        eprint!("[cardbox_arm] cannot suspend: {e:#}\r\n");
+                        let _ = fs::write(dir.join(SUSPEND_ERROR), format!("{e:#}"));
+                    }
                 }
             }
         });
@@ -481,10 +535,9 @@ impl<'a> Session<'a> {
         self.stopped.load(Ordering::SeqCst)
     }
 
-    fn ended(self, by_guest: bool) {
+    fn ended(self, how: &str) {
         drop(self.raw);
-        let how = if by_guest { " by the guest" } else { "" };
-        eprintln!("\n[cardbox_arm] '{}' powered off{how}", self.name);
+        eprintln!("\n[cardbox_arm] '{}' {how}", self.name);
     }
 }
 
@@ -512,6 +565,7 @@ fn start(m: &VmManager, name: &str, from_cdrom: bool) -> Result<()> {
             Current {
                 send: Box::new(move |keys| input.send(keys)),
                 stop: Box::new(move || handle.stop()),
+                suspend: None,
             },
         );
         match machine.run()? {
@@ -521,7 +575,10 @@ fn start(m: &VmManager, name: &str, from_cdrom: bool) -> Result<()> {
                 }
             }
             r => {
-                session.ended(matches!(r, ArmStop::PowerOff));
+                session.ended(match r {
+                    ArmStop::PowerOff => "powered off by the guest",
+                    _ => "powered off",
+                });
                 return Ok(());
             }
         }
@@ -532,6 +589,11 @@ fn start(m: &VmManager, name: &str, from_cdrom: bool) -> Result<()> {
 fn start_pc(m: &VmManager, mut vm: VmConfig, from_cdrom: bool) -> Result<()> {
     if from_cdrom && vm.cdrom.is_none() {
         bail!("'{}' has no ISO to boot", vm.name);
+    }
+    let saved = m.saved_state_path(&vm.name);
+    let mut suspended = saved.is_file();
+    if from_cdrom && suspended {
+        bail!("'{}' is suspended: start it, or discard its state", vm.name);
     }
     vm.boot_order = pc::order(from_cdrom);
     let definition = vm.clone();
@@ -545,13 +607,28 @@ fn start_pc(m: &VmManager, mut vm: VmConfig, from_cdrom: bool) -> Result<()> {
         }
         let input = options.serial_in.clone();
         let mut machine = Machine::from_config(m, &vm, options)?;
+        if std::mem::take(&mut suspended) {
+            machine
+                .restore_state(&saved)
+                .with_context(|| format!("cannot resume '{}'", vm.name))?;
+            // From here the disks go on without it.
+            fs::remove_file(&saved)?;
+        }
         let handle = machine.stop_handle();
+        let suspend = {
+            let (handle, saved) = (handle.clone(), saved.clone());
+            move || {
+                let done = handle.save_state(saved.clone(), AfterSave::Stop, None);
+                Ok(done.recv().context("the machine stopped")??)
+            }
+        };
         session.runs(
             Some(Arc::new(PcScreen::new(&machine))),
             machine.agent().map(|a| Arc::new(move || a.sync()) as _),
             Current {
                 send: Box::new(move |keys| input.lock().unwrap().extend(keys)),
                 stop: Box::new(move || handle.power_off()),
+                suspend: Some(Arc::new(suspend)),
             },
         );
         match machine.run()?.reason {
@@ -560,7 +637,11 @@ fn start_pc(m: &VmManager, mut vm: VmConfig, from_cdrom: bool) -> Result<()> {
                 bail!("the system of '{}' crashed (triple fault)", vm.name)
             }
             r => {
-                session.ended(r == StopReason::GuestPowerOff);
+                session.ended(match r {
+                    StopReason::GuestPowerOff => "powered off by the guest",
+                    StopReason::Saved => "suspended",
+                    _ => "powered off",
+                });
                 return Ok(());
             }
         }

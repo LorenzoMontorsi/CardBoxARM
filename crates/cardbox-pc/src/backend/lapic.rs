@@ -4,6 +4,8 @@
 //! between them and from the I/O APIC.
 
 use crate::devices::ioapic::{ApicMessage, LocalApic};
+use crate::state::{StateReader, StateWriter};
+use crate::{Result, load_fields, save_fields};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -266,11 +268,28 @@ impl State {
 #[derive(Default)]
 pub struct ApicBus {
     cpus: OnceLock<Vec<Weak<Lapic>>>,
+    /// When the clock of the processors stopped and when it went on: the
+    /// same moments for all, or Linux finds that they disagree.
+    pause: Mutex<(u64, Option<u64>)>,
 }
 
 impl ApicBus {
     pub fn connect(&self, cpus: &[Arc<Lapic>]) {
         let _ = self.cpus.set(cpus.iter().map(Arc::downgrade).collect());
+    }
+
+    /// A processor stops; the time in `clock` when the first of them did.
+    pub fn stop_clock(&self, clock: fn() -> u64) -> u64 {
+        let mut p = self.pause.lock().unwrap();
+        if p.0 == 0 || p.1.is_some() {
+            *p = (clock(), None);
+        }
+        p.0
+    }
+
+    /// A processor goes on; the time when the first of them did.
+    pub fn start_clock(&self, clock: fn() -> u64) -> u64 {
+        *self.pause.lock().unwrap().1.get_or_insert_with(clock)
     }
 
     fn all(&self) -> impl Iterator<Item = Arc<Lapic>> {
@@ -335,6 +354,8 @@ pub struct Lapic {
     /// Signalled when an interrupt arrives, for a halted processor.
     wake: Condvar,
     kick: Arc<AtomicBool>,
+    /// When the machine was paused.
+    paused: Mutex<Option<Instant>>,
 }
 
 impl Lapic {
@@ -347,6 +368,7 @@ impl Lapic {
             state: Mutex::new(State::reset(id)),
             wake: Condvar::new(),
             kick,
+            paused: Mutex::new(None),
         }
     }
 
@@ -360,6 +382,42 @@ impl Lapic {
 
     pub fn id(&self) -> u8 {
         self.id
+    }
+
+    /// The timer stops until [`resume`](Self::resume).
+    pub fn pause(&self) {
+        self.paused.lock().unwrap().get_or_insert_with(Instant::now);
+    }
+
+    pub fn resume(&self) {
+        if let Some(t) = self.paused.lock().unwrap().take() {
+            let mut s = self.lock();
+            s.start = s.start.map(|start| start + t.elapsed());
+        }
+    }
+
+    /// While paused; the timer relative to that moment.
+    pub fn save(&self, w: &mut StateWriter) {
+        let now = self.paused.lock().unwrap().unwrap_or_else(Instant::now);
+        let s = self.lock();
+        save_fields!(w, s; base_msr, tpr, svr, ldr, dfr, irr, isr, tmr, lvt, esr, icr, divide,
+            initial, nmi);
+        w.put(&s.start.map(|t| now.saturating_duration_since(t)));
+        w.put(&self.init.load(Ordering::SeqCst));
+        w.put(&self.startup.load(Ordering::SeqCst));
+    }
+
+    pub fn load(&self, r: &mut StateReader) -> Result<()> {
+        let now = self.paused.lock().unwrap().unwrap_or_else(Instant::now);
+        let mut s = self.lock();
+        load_fields!(r, s; base_msr, tpr, svr, ldr, dfr, irr, isr, tmr, lvt, esr, icr, divide,
+            initial, nmi);
+        let ran: Option<Duration> = r.get()?;
+        // At worst it runs out at once.
+        s.start = ran.map(|d| now.checked_sub(d).unwrap_or(now));
+        self.init.store(r.get()?, Ordering::SeqCst);
+        self.startup.store(r.get()?, Ordering::SeqCst);
+        Ok(())
     }
 
     /// What the I/O APIC sends its messages to.

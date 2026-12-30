@@ -467,6 +467,20 @@ fn main() -> Result<()> {
     // The manager's "Visualizza": come to the front when asked.
     let show_request = manager.show_request_path(&cfg.name);
     let _ = std::fs::remove_file(&show_request);
+    let manager = Rc::new(manager);
+    ui.set_can_suspend(cardbox_arm::pc::is_pc(&cfg));
+    {
+        let (notice, cfg, manager) = (notice.clone(), cfg.clone(), manager.clone());
+        ui.on_suspend(move || {
+            let text = match machine::request_suspend(&manager, &cfg) {
+                Ok(()) => tr!("Sospensione...", "Suspending..."),
+                Err(e) => tr!("Impossibile sospendere: {e}", "Cannot suspend: {e}"),
+            };
+            *notice.borrow_mut() = Some((text, Instant::now()));
+        });
+    }
+    let saved_state = manager.saved_state_path(&cfg.name);
+    let suspend_error = manager.vm_dir(&cfg.name).join(machine::SUSPEND_ERROR);
     {
         let (notice, name) = (notice.clone(), cfg.name.clone());
         ui.on_power_off(move || {
@@ -505,6 +519,14 @@ fn main() -> Result<()> {
                 });
             }
             let mut shown = notice.borrow_mut();
+            // The manager may have shown it already.
+            if ticks % 16 == 8
+                && let Ok(e) = std::fs::read_to_string(&suspend_error)
+            {
+                let _ = std::fs::remove_file(&suspend_error);
+                let text = tr!("Impossibile sospendere: {e}", "Cannot suspend: {e}");
+                *shown = Some((text, Instant::now()));
+            }
             if let Some(text) = exchange.take_notice() {
                 *shown = Some((text, Instant::now()));
             }
@@ -517,7 +539,12 @@ fn main() -> Result<()> {
             ui.set_hide_pointer(s.absolute);
             if s.closed {
                 ui.set_running(false);
-                ui.set_message(tr!("La macchina si è spenta.", "The machine powered off.").into());
+                let text = if saved_state.is_file() {
+                    tr!("La macchina è sospesa.", "The machine is suspended.")
+                } else {
+                    tr!("La macchina si è spenta.", "The machine powered off.")
+                };
+                ui.set_message(text.into());
                 let at =
                     *closing_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(1500));
                 if Instant::now() >= at {

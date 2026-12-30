@@ -19,7 +19,7 @@ const BIAS: i32 = 16383;
 const TOP: u64 = 1 << 63;
 
 /// An 80-bit number: explicit integer bit, exponent with the sign on top.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 struct F80 {
     m: u64,
     e: u16,
@@ -165,7 +165,7 @@ fn rounds_up(mode: u16, sign: bool, odd: bool, half: bool, rest: bool) -> bool {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Fpu {
     /// The registers as they are, not as the stack numbers them.
     r: [F80; 8],

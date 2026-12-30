@@ -12,6 +12,8 @@ export struct VmItem {
     pc: bool,
     state: string,
     running: bool,
+    // It goes on from where it was.
+    suspended: bool,
     // An ISO is in the drive.
     cd: bool,
     memory: int,
@@ -54,8 +56,9 @@ export global Form {
     // Off, to the machine, from the machine, both ways.
     in-out property <int> clipboard;
     in property <[FolderItem]> folders;
-    // The machine runs.
+    // The machine runs or is suspended.
     in property <bool> locked;
+    in property <bool> suspended;
     in-out property <bool> dirty;
     callback choose-cd();
     callback eject-cd();
@@ -176,7 +179,8 @@ component SettingsPanel inherits VerticalLayout {
         VerticalBox {
             alignment: start;
             if Form.locked: Text {
-                text: @tr("The machine is on: power it off to change the settings.");
+                text: Form.suspended ? @tr("The machine is suspended: to change the settings, resume it and power it off, or discard its state.")
+                    : @tr("The machine is on: power it off to change the settings.");
                 color: #b9770e;
             }
             GroupBox {
@@ -361,6 +365,7 @@ export component AppWindow inherits Window {
     in-out property <bool> show-new;
     in-out property <bool> show-clone;
     in-out property <bool> show-delete;
+    in-out property <bool> show-discard;
 
     callback vm-selected(int);
     // Name, whether it is for x86 or x64, system, memory, processors, disk.
@@ -370,6 +375,9 @@ export component AppWindow inherits Window {
     // The machine, and whether it boots the CD first.
     callback start-vm(int, bool);
     callback stop-vm(int);
+    // Saves what the machine is doing and stops it; forgets what was saved.
+    callback suspend-vm(int);
+    callback discard-state(int);
     callback delete-vm(int);
     callback clone-vm(int, string);
     callback take-snapshot(int, string);
@@ -397,7 +405,7 @@ export component AppWindow inherits Window {
                 }
                 ToolButton {
                     icon: "M7 4.5L20 12L7 19.5z";
-                    label: @tr("Start");
+                    label: current.suspended && !current.running ? @tr("Resume") : @tr("Start");
                     tint: #2e9d4f;
                     enabled: has-selection && !current.running;
                     clicked => { root.start-vm(root.selected, false); }
@@ -417,7 +425,20 @@ export component AppWindow inherits Window {
                     enabled: has-selection && current.running;
                     clicked => { root.stop-vm(root.selected); }
                 }
-                if current.cd && !current.running: ToolButton {
+                if current.running && current.pc: ToolButton {
+                    icon: "M7 5h3.6v14H7z M13.4 5H17v14h-3.6z";
+                    label: @tr("Suspend");
+                    tint: #e0a526;
+                    clicked => { root.suspend-vm(root.selected); }
+                }
+                if current.suspended && !current.running: ToolButton {
+                    icon: "M6 6l12 12 M18 6L6 18";
+                    outline: true;
+                    label: @tr("Discard state");
+                    tint: #c0392b;
+                    clicked => { root.show-discard = true; }
+                }
+                if current.cd && !current.running && !current.suspended: ToolButton {
                     icon: "M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z M12 9.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z";
                     outline: true;
                     label: @tr("Start from CD");
@@ -436,7 +457,7 @@ export component AppWindow inherits Window {
                     icon: "M9 9h11v11H9z M5 15V4h11";
                     outline: true;
                     label: @tr("Clone");
-                    enabled: has-selection && !current.running;
+                    enabled: has-selection && !current.running && !current.suspended;
                     clicked => { root.show-clone = true; }
                 }
                 ToolButton {
@@ -859,6 +880,31 @@ export component AppWindow inherits Window {
                 primary: true;
                 enabled: clone-name.text != "";
                 clicked => { root.clone-vm(root.selected, clone-name.text); }
+            }
+        }
+    }
+
+    if root.show-discard: Modal {
+        Text {
+            text: @tr("Discard the state of “{}”?", root.current.name);
+            font-size: 18px;
+            font-weight: 700;
+        }
+        Text {
+            text: @tr("The machine will start from scratch, as after a power cut: work that was not saved is lost.");
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: @tr("Cancel");
+                clicked => { root.show-discard = false; }
+            }
+            Button {
+                text: @tr("Discard state");
+                primary: true;
+                clicked => { root.discard-state(root.selected); }
             }
         }
     }

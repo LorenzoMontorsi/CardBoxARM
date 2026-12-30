@@ -12,6 +12,9 @@ pub use cardbox_vmm::machine_arm::MAX_CPUS;
 
 /// Asks the process that runs a machine to power it off at once.
 pub const STOP_REQUEST: &str = ".arm-stop";
+/// The same, to suspend it; if it cannot, it says why in the other file.
+pub const SUSPEND_REQUEST: &str = ".arm-suspend";
+pub const SUSPEND_ERROR: &str = ".arm-suspend-error";
 /// The kind of system of the machines with devices that Windows knows.
 pub const WINDOWS: &str = "Windows ARM64";
 pub const LINUX: &str = "Linux ARM64";
@@ -144,6 +147,12 @@ pub fn list(m: &VmManager) -> Result<Vec<VmConfig>> {
 /// A full copy, with its own identity.
 pub fn clone(m: &VmManager, name: &str, new_name: &str) -> Result<VmConfig> {
     let vm = get(m, name)?;
+    if m.has_saved_state(&vm.name) {
+        bail!(
+            "'{}' is suspended: resume it and power it off first",
+            vm.name
+        );
+    }
     let clone = m.clone_vm(&vm.name, new_name)?;
     if !pc::is_pc(&vm)
         && let Err(e) = BootConfig::copy(&m.vm_dir(&vm.name), &m.vm_dir(&clone.name))
@@ -162,6 +171,29 @@ pub fn request_stop(m: &VmManager, name: &str) -> Result<()> {
     }
     fs::write(m.vm_dir(name).join(STOP_REQUEST), "")?;
     Ok(())
+}
+
+/// Has a running machine write its state and stop, to go on from there when
+/// it starts again. Returns at once: it takes a few seconds, then the machine
+/// is no longer running, or [`take_suspend_error`] tells why it still is.
+pub fn request_suspend(m: &VmManager, vm: &VmConfig) -> Result<()> {
+    if !crate::pc::is_pc(vm) {
+        bail!("only the machines for x86 and x64 can be suspended");
+    }
+    if !m.is_running(&vm.name) {
+        bail!("'{}' is not running", vm.name);
+    }
+    take_suspend_error(m, &vm.name);
+    fs::write(m.vm_dir(&vm.name).join(SUSPEND_REQUEST), "")?;
+    Ok(())
+}
+
+/// Why the last request to suspend the machine failed, once.
+pub fn take_suspend_error(m: &VmManager, name: &str) -> Option<String> {
+    let path = m.vm_dir(name).join(SUSPEND_ERROR);
+    let error = fs::read_to_string(&path).ok()?;
+    let _ = fs::remove_file(&path);
+    Some(error)
 }
 
 /// A free name for a folder: its own, if it has one (a whole disk does not).
@@ -191,15 +223,21 @@ pub fn share(cfg: &mut VmConfig, path: PathBuf, read_only: bool) {
     });
 }
 
-/// Puts in the drive the CD of the Guest Additions for its kind of machine.
-pub fn insert_additions(m: &VmManager, cfg: &mut VmConfig) -> Result<()> {
-    let iso = if pc::is_pc(cfg) {
+/// Writes the CD of the Guest Additions, for PCs or for ARM, in the folder of
+/// the machines. The CD is inside the program that calls this: only
+/// `cardbox_arm` does, the others ask it.
+pub fn additions(m: &VmManager, pc: bool) -> Result<PathBuf> {
+    if pc {
         cardbox_additions::write_pc_image(m.home())
     } else {
         cardbox_additions::obtain_image(m.home())
     }
-    .context("cannot write the CD")?;
-    cfg.cdrom = Some(iso);
+    .context("cannot write the CD")
+}
+
+/// Puts in the drive the CD of the Guest Additions for its kind of machine.
+pub fn insert_additions(m: &VmManager, cfg: &mut VmConfig) -> Result<()> {
+    cfg.cdrom = Some(additions(m, pc::is_pc(cfg))?);
     Ok(())
 }
 

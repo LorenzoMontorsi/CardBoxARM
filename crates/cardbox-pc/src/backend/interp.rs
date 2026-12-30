@@ -9,6 +9,7 @@
 //! puts back RIP, RSP and the flags, and the code of each instruction
 //! changes the other registers only after its last memory access.
 
+mod across;
 mod fpu;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod jit;
@@ -22,9 +23,10 @@ mod twobyte;
 
 use super::lapic::{ApicBus, Lapic};
 use super::{ApicSink, CpuExit, IoHandler, Kicker, Vcpu};
-use crate::Result;
 use crate::cpu::{BootState, Registers};
 use crate::memory::GuestMemory;
+use crate::state::{StateReader, StateWriter};
+use crate::{Result, VmmError, load_fields, save_fields};
 use mmu::{Access, Tlb};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -88,6 +90,9 @@ const SLICE: u32 = 16384;
 
 /// No page: not aligned, so no address matches it.
 const NO_PAGE: u64 = 1;
+
+/// Of what [`Vcpu::save_state`] writes: another one is refused.
+const STATE_VERSION: u32 = 1;
 
 /// The time stamp counter runs at this rate.
 const TSC_HZ: u64 = 1_000_000_000;
@@ -156,12 +161,15 @@ fn several() -> bool {
     SEVERAL.load(Ordering::Relaxed)
 }
 
-/// Atomic compare and exchange of `n` bytes, not across 16: returns what
-/// was there.
+/// Atomic compare and exchange of `n` bytes: returns what was there.
 ///
 /// # Safety
 /// `p` points to `n` writable bytes.
 unsafe fn compare_exchange(p: *mut u8, n: u32, old: u64, new: u64) -> u64 {
+    if (p as usize & 15) + n as usize > 16 {
+        // SAFETY: as the caller says.
+        return unsafe { across::compare_exchange_across(p, n, old, new) };
+    }
     #[cfg(target_arch = "aarch64")]
     unsafe {
         let mut v = old;
@@ -237,7 +245,7 @@ fn sign_extend(v: u64, n: u32) -> u64 {
 }
 
 /// A segment register with its hidden part.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Segment {
     selector: u16,
     base: u64,
@@ -2154,13 +2162,47 @@ impl Vcpu for Interpreter {
     }
 
     fn pause_clock(&mut self) {
-        self.paused.get_or_insert_with(clock);
+        if self.paused.is_none() {
+            self.paused = Some(self.lapic.bus().stop_clock(clock));
+        }
+        self.lapic.pause();
     }
 
     fn resume_clock(&mut self) {
-        let tsc = self.tsc();
-        self.paused = None;
+        if self.paused.is_some() {
+            let tsc = self.tsc();
+            self.paused = None;
+            self.tsc_offset = tsc.wrapping_sub(self.lapic.bus().start_clock(clock));
+        }
+        self.lapic.resume();
+    }
+
+    fn save_state(&mut self) -> Result<Vec<u8>> {
+        let mut w = StateWriter::new();
+        w.put(&STATE_VERSION);
+        save_fields!(w, self; regs, rip, flags, segs, ldt, tr, gdt, idt, cr0, cr2, cr3, cr4,
+            efer, dr, msr, cpl, in_nmi, fpu, xmm, mxcsr, waiting, shadow);
+        w.put(&self.tsc());
+        self.lapic.save(&mut w);
+        Ok(w.into_bytes())
+    }
+
+    fn load_state(&mut self, data: &[u8]) -> Result<()> {
+        let mut r = StateReader::new(data);
+        if r.get::<u32>()? != STATE_VERSION {
+            return Err(VmmError::State(
+                "saved by another version of the processor".into(),
+            ));
+        }
+        load_fields!(r, self; regs, rip, flags, segs, ldt, tr, gdt, idt, cr0, cr2, cr3, cr4,
+            efer, dr, msr, cpl, in_nmi, fpu, xmm, mxcsr, waiting, shadow);
+        let tsc = r.get()?;
         self.set_tsc(tsc);
+        self.lapic.load(&mut r)?;
+        self.poll = true;
+        self.update_code_mode();
+        self.flush_tlb();
+        Ok(())
     }
 
     fn apic_sink(&self) -> Option<ApicSink> {
@@ -2192,6 +2234,7 @@ mod tests {
                 cpu.update_code_mode();
                 (cpu.rip, cpu.regs[SI], cpu.regs[CX]) = (rip, 0x8000, count);
                 cpu.regs[SP] = 0xA000 + 0x100 * i as u64;
+                cpu.regs[DI] = (i as u64) << 16;
                 cpu.jit.on &= i != 0;
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 {
@@ -2280,6 +2323,93 @@ mod tests {
         assert_eq!(word(&mem, 0x8020), 3 * sum, "CMPXCHG");
         assert_eq!(word(&mem, 0x8028), 5 * sum, "CMPXCHG8B");
         assert_eq!(word(&mem, 0x8030), 0x80, "BTC");
+    }
+
+    /// A list that several processors take from and give back to, signing its
+    /// head, as Windows does. The head of some lists of 32-bit Windows is
+    /// across 16 bytes, where ARM has no atomic instructions.
+    #[test]
+    fn list_of_several() {
+        let mem = Arc::new(GuestMemory::new(2).unwrap());
+        // RDI: the processor, in the upper half; [RSI + 108h]: the list.
+        //   mov r8, rcx
+        //   mov rbp, [rsi+0x108]
+        //   1: mov edx, [rbp+4]
+        //   mov ecx, edi
+        //   mov eax, edi
+        //   shr eax, 16
+        //   mov cx, dx
+        //   cmp ecx, edx
+        //   je 2f
+        //   xchg [rbp+6], ax
+        //   mov edx, ecx
+        //   2: mov eax, [rbp]
+        //   or eax, eax
+        //   je 1b
+        //   cmp eax, 0x100000
+        //   jae bad
+        //   dec cx
+        //   mov ebx, [rax]
+        //   lock cmpxchg8b [rbp]
+        //   jne 1b
+        //   mov r9d, eax
+        //   mov r10d, 1
+        //   xchg [r9+4], r10d
+        //   test r10d, r10d
+        //   jne bad
+        //   mov dword ptr [r9], 0x101443
+        //   mov r11d, r8d
+        //   and r11d, 7
+        //   3: dec r11d
+        //   jns 3b
+        //   mov dword ptr [r9+4], 0
+        //   mov ebx, r9d
+        //   mov edx, [rbp+4]
+        //   mov eax, [rbp]
+        //   4: mov [rbx], eax
+        //   mov ecx, edx
+        //   inc cx
+        //   lock cmpxchg8b [rbp]
+        //   jne 4b
+        //   dec r8
+        //   jne 1b
+        //   hlt
+        //   bad: lock inc dword ptr [rsi+0x100]
+        //   hlt
+        mem.write(
+            0x1000,
+            &[
+                0x49, 0x89, 0xc8, 0x48, 0x8b, 0xae, 0x08, 0x01, 0x00, 0x00, 0x8b, 0x55, 0x04, 0x89,
+                0xf9, 0x89, 0xf8, 0xc1, 0xe8, 0x10, 0x66, 0x89, 0xd1, 0x39, 0xd1, 0x74, 0x06, 0x66,
+                0x87, 0x45, 0x06, 0x89, 0xca, 0x8b, 0x45, 0x00, 0x09, 0xc0, 0x74, 0xe2, 0x3d, 0x00,
+                0x00, 0x10, 0x00, 0x73, 0x56, 0x66, 0xff, 0xc9, 0x8b, 0x18, 0xf0, 0x0f, 0xc7, 0x4d,
+                0x00, 0x75, 0xcf, 0x41, 0x89, 0xc1, 0x41, 0xba, 0x01, 0x00, 0x00, 0x00, 0x45, 0x87,
+                0x51, 0x04, 0x45, 0x85, 0xd2, 0x75, 0x38, 0x41, 0xc7, 0x01, 0x43, 0x14, 0x10, 0x00,
+                0x45, 0x89, 0xc3, 0x41, 0x83, 0xe3, 0x07, 0x41, 0xff, 0xcb, 0x79, 0xfb, 0x41, 0xc7,
+                0x41, 0x04, 0x00, 0x00, 0x00, 0x00, 0x44, 0x89, 0xcb, 0x8b, 0x55, 0x04, 0x8b, 0x45,
+                0x00, 0x89, 0x03, 0x89, 0xd1, 0x66, 0xff, 0xc1, 0xf0, 0x0f, 0xc7, 0x4d, 0x00, 0x75,
+                0xf2, 0x49, 0xff, 0xc8, 0x75, 0x86, 0xf4, 0xf0, 0xff, 0x86, 0x00, 0x01, 0x00, 0x00,
+                0xf4,
+            ],
+        );
+        for (head, entries) in [(0x8000u64, 2u32), (0x800C, 2), (0x800A, 3), (0x800E, 5)] {
+            for i in 0..entries {
+                let next = if i + 1 < entries {
+                    0x9000 + 28 * (i + 1)
+                } else {
+                    0
+                };
+                mem.write(0x9000 + 28 * i as u64, &next.to_le_bytes());
+                mem.write(0x9004 + 28 * i as u64, &[0; 4]);
+            }
+            mem.write(head, &0x9000u32.to_le_bytes());
+            mem.write(head + 4, &entries.to_le_bytes());
+            mem.write(0x8100, &[0; 4]);
+            mem.write(0x8108, &head.to_le_bytes());
+            together(&mem, &[(0x1000, 100_000); 4]);
+            assert_eq!(word(&mem, 0x8100), 0, "list at {head:x}");
+            assert_eq!(word(&mem, head + 4) as u16, entries as u16);
+        }
     }
 
     /// Who sees the news also sees what was written before it.
@@ -2382,6 +2512,64 @@ mod tests {
         together(&mem, &[(0x0FFF, 0), (0x1000, n as u64), (0x2000, 0)]);
         assert_eq!(word(&mem, 0x8040), n, "all the numbers");
         assert_eq!(word(&mem, 0x8060), 0, "old code");
+    }
+
+    /// Another processor goes on from the state of this one, with its time.
+    #[test]
+    fn a_saved_processor_goes_on() {
+        let mem = Arc::new(GuestMemory::new(1).unwrap());
+        let mut cpus = Interpreter::several(mem.clone(), 2);
+        let cpu = &mut cpus[1];
+        cpu.waiting = false;
+        cpu.cr0 = CR0_PE;
+        cpu.efer = EFER_LMA | EFER_LME;
+        cpu.segs[CS] = Segment::new(8, 0, u32::MAX, 0xA09B);
+        cpu.update_code_mode();
+        cpu.regs = std::array::from_fn(|i| 0x0123_4567_89AB_CDEF << i);
+        cpu.xmm = std::array::from_fn(|i| u128::MAX - i as u128);
+        (cpu.rip, cpu.flags, cpu.in_nmi, cpu.shadow) = (0x1000, 0x246, true, true);
+        cpu.lapic.mmio_write(0xF0, &0x1FFu32.to_le_bytes());
+        cpu.lapic.mmio_write(0x380, &1_000_000_000u32.to_le_bytes());
+        cpu.set_tsc(77 * TSC_HZ);
+        cpu.pause_clock();
+        let state = cpu.save_state().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(cpu.save_state().unwrap(), state, "time is still");
+
+        let mut others = Interpreter::several(mem, 2);
+        let other = &mut others[1];
+        other.pause_clock();
+        other.load_state(&state).unwrap();
+        assert_eq!(other.save_state().unwrap(), state);
+        assert!(other.code64 && !other.waiting);
+        std::thread::sleep(Duration::from_millis(30));
+        other.resume_clock();
+        let late = other.tsc() - 77 * TSC_HZ;
+        assert!(late < TSC_HZ / 50, "{late}");
+        // However late each one stops and goes on, they agree.
+        let agree = |cpus: &mut [Interpreter], wait: u64| {
+            let sleep = || std::thread::sleep(Duration::from_millis(wait));
+            cpus.iter_mut().for_each(|c| {
+                c.pause_clock();
+                sleep();
+            });
+            let all: Vec<_> = cpus.iter_mut().map(|c| c.save_state().unwrap()).collect();
+            for (c, s) in cpus.iter_mut().zip(&all) {
+                c.load_state(s).unwrap();
+            }
+            cpus.iter_mut().for_each(|c| {
+                c.resume_clock();
+                sleep();
+            });
+            assert_eq!(cpus[0].tsc_offset, cpus[1].tsc_offset);
+        };
+        let offset = others[0].tsc_offset;
+        others[1].tsc_offset = offset;
+        agree(&mut others, 3);
+        agree(&mut others, 5);
+        let other = &mut others[1];
+        assert!(other.load_state(&[9]).is_err());
+        assert!(other.load_state(&state[..100]).is_err());
     }
 
     /// Translated code and the interpreter read the same clock, which only
