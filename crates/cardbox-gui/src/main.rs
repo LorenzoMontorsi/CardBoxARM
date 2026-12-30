@@ -1209,6 +1209,21 @@ mod tests {
         ui.set_vms(ModelRc::new(VecModel::from(vec![vm])));
         ui.set_tab(1);
         draw("impostazioni-inglese");
+        // The CD of the Guest Additions, with the clipboard off.
+        let form = ui.global::<Form>();
+        let without = draw("impostazioni-cd-senza-avviso");
+        form.set_additions(true);
+        form.set_cdrom("CardBox-ARM-PC-Guest-Additions.iso".into());
+        wait();
+        draw("impostazioni-cd");
+        click(820.0, 422.0); // Turn on the clipboard
+        assert_eq!((form.get_clipboard(), form.get_dirty()), (3, true));
+        // The notice goes away, and the rest is as before.
+        form.set_dirty(false);
+        form.set_cdrom("".into());
+        wait();
+        let after = draw("impostazioni-cd-attivi");
+        assert!(after.as_bytes() == without.as_bytes());
         click(W as f32 - 25.0, H as f32 - 13.0);
         assert_eq!(chosen.take(), Some(false));
         click(W as f32 - 80.0, H as f32 - 13.0);

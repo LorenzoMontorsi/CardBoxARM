@@ -47,6 +47,8 @@ export global Form {
     // The screen of Windows machines has the size its firmware gives it.
     in property <bool> has-resolution: true;
     in property <string> cdrom;
+    // The CD is the one of the Guest Additions.
+    in property <bool> additions;
     in property <[string]> disks;
     in property <bool> room;
     in-out property <bool> network;
@@ -228,17 +230,34 @@ component SettingsPanel inherits VerticalLayout {
             }
             GroupBox {
                 title: "CD/DVD";
-                HorizontalLayout {
+                VerticalLayout {
                     spacing: 8px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: Form.cdrom == "" ? @tr("empty") : Form.cdrom;
-                        overflow: elide;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: Form.cdrom == "" ? @tr("empty") : Form.cdrom;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        Button { text: @tr("Choose ISO…"); enabled: !Form.locked; clicked => { Form.choose-cd(); } }
+                        Button { text: "Guest Additions"; enabled: !Form.locked; clicked => { Form.add-additions(); } }
+                        Button { text: @tr("Eject"); enabled: !Form.locked && Form.cdrom != ""; clicked => { Form.eject-cd(); } }
                     }
-                    Button { text: @tr("Choose ISO…"); enabled: !Form.locked; clicked => { Form.choose-cd(); } }
-                    Button { text: "Guest Additions"; enabled: !Form.locked; clicked => { Form.add-additions(); } }
-                    Button { text: @tr("Eject"); enabled: !Form.locked && Form.cdrom != ""; clicked => { Form.eject-cd(); } }
+                    if Form.additions && Form.clipboard == 0: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                            text: @tr("The shared clipboard is off: with the Guest Additions alone, copy and paste does not reach the machine.");
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            text: @tr("Turn on the clipboard");
+                            enabled: !Form.locked;
+                            clicked => { Form.clipboard = 3; Form.dirty = true; }
+                        }
+                    }
                 }
             }
             GroupBox {

@@ -314,3 +314,9 @@ msgstr "La macchina ripartirà da capo, come dopo un'interruzione di corrente: i
 
 msgid "It goes on from here when you start it again"
 msgstr "Riparte da qui quando la riavvii"
+
+msgid "The shared clipboard is off: with the Guest Additions alone, copy and paste does not reach the machine."
+msgstr "Gli appunti condivisi sono spenti: con le sole Guest Additions, copia e incolla non arriva alla macchina."
+
+msgid "Turn on the clipboard"
+msgstr "Attiva gli appunti"

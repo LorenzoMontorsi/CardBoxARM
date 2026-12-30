@@ -105,7 +105,9 @@ impl Draft {
     fn show_lists(&self, ui: &AppWindow, m: &VmManager) {
         let (f, c) = (ui.global::<Form>(), &self.cfg);
         let iso = c.cdrom.as_ref().and_then(|p| p.file_name());
-        f.set_cdrom(iso.unwrap_or_default().to_string_lossy().as_ref().into());
+        let iso = iso.unwrap_or_default().to_string_lossy();
+        f.set_additions(iso.contains("Guest-Additions"));
+        f.set_cdrom(iso.as_ref().into());
         let disks: Vec<SharedString> = c
             .disks
             .iter()

@@ -279,6 +279,12 @@ pub fn run() -> Result<()> {
             vm.cdrom = iso.as_deref().map(find_iso).transpose()?;
             if additions {
                 machine::insert_additions(&m, &mut vm)?;
+                if vm.clipboard == ClipboardMode::Disabled {
+                    println!(
+                        "The shared clipboard is off. To turn it on: cardbox_arm clipboard \"{}\" both",
+                        vm.name
+                    );
+                }
             }
             Ok(m.save(&vm)?)
         }

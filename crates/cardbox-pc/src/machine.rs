@@ -1570,7 +1570,7 @@ impl Machine {
         for (i, r) in self.mem.regions().iter().enumerate() {
             // SAFETY: the vCPUs are stopped; the region is r.size bytes.
             let bytes = unsafe { std::slice::from_raw_parts(r.host_ptr(), r.size as usize) };
-            out.memory_compressed(&format!("memz.{i}"), bytes)?;
+            out.memory_blocks(&format!("memp.{i}"), bytes)?;
         }
         for (name, data) in state {
             out.section(&name, &data)?;
@@ -1604,7 +1604,7 @@ impl Machine {
                 if regions != now {
                     return Err(mismatch("the memory or video memory size"));
                 }
-            } else if let Some(i) = index("memz.").or_else(|| index("mem.")) {
+            } else if let Some(i) = ["memp.", "memz.", "mem."].iter().find_map(|p| index(p)) {
                 let r = self
                     .mem
                     .regions()
@@ -1613,7 +1613,10 @@ impl Machine {
                 // SAFETY: the machine has not started; r.size bytes.
                 let bytes =
                     unsafe { std::slice::from_raw_parts_mut(r.host_ptr(), r.size as usize) };
-                if name.starts_with("memz.") {
+                // The others are of older versions.
+                if name.starts_with("memp.") {
+                    input.memory_blocks(bytes)?;
+                } else if name.starts_with("memz.") {
                     input.memory_compressed(bytes)?;
                 } else {
                     input.memory(bytes)?;
@@ -1649,8 +1652,11 @@ impl Machine {
         let mmio = m.mmio.len();
         drop(m);
         let complete = seen.contains("machine")
-            && (0..self.mem.regions().len())
-                .all(|i| seen.contains(&format!("memz.{i}")) || seen.contains(&format!("mem.{i}")))
+            && (0..self.mem.regions().len()).all(|i| {
+                ["memp", "memz", "mem"]
+                    .iter()
+                    .any(|p| seen.contains(&format!("{p}.{i}")))
+            })
             && (0..self.vcpus.len()).all(|i| seen.contains(&format!("cpu.{i}")))
             && (0..devices).all(|i| seen.contains(&format!("dev.port.{i}")))
             && (0..mmio).all(|i| seen.contains(&format!("dev.mmio.{i}")));
