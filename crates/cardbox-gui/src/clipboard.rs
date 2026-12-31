@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PERIOD: Duration = Duration::from_millis(250);
 
@@ -65,6 +65,34 @@ enum Content {
     Picture(u64),
 }
 
+/// An agent starts while its system is still signing the user in, and Windows
+/// empties the clipboard then: what was offered at once is lost. It is
+/// offered again a few times, unless something is copied in the guest.
+#[derive(Default)]
+struct OfferAgain {
+    since: Option<Instant>,
+    done: usize,
+}
+
+impl OfferAgain {
+    /// Seconds after the agent has come. A translated machine takes its time.
+    const AFTER: [u64; 4] = [5, 15, 45, 120];
+
+    /// Called often while an agent is connected: whether it is time.
+    fn due(&mut self, now: Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        let due = Self::AFTER
+            .get(self.done)
+            .is_some_and(|&after| now.duration_since(since).as_secs() >= after);
+        self.done += due as usize;
+        due
+    }
+
+    fn stop(&mut self) {
+        self.done = Self::AFTER.len();
+    }
+}
+
 fn run(
     mut client: AgentClient,
     files: &Receiver<PathBuf>,
@@ -76,6 +104,7 @@ fn run(
         .ok();
     let mut last = None;
     let mut had_focus = false;
+    let mut again = OfferAgain::default();
     loop {
         let dropped = match files.recv_timeout(PERIOD) {
             Ok(path) => Some(path),
@@ -107,6 +136,9 @@ fn run(
         let Some(clipboard) = &mut clipboard else {
             continue;
         };
+        if news.text.is_some() || news.image.is_some() {
+            again.stop();
+        }
         if let Some(text) = news.text {
             match clipboard.set_text(text.clone()) {
                 Ok(()) => last = Some(Content::Text(text)),
@@ -128,7 +160,11 @@ fn run(
         if !news.connected || !news.to_guest {
             // An agent that comes back must hear again.
             (last, had_focus) = (None, false);
+            again = OfferAgain::default();
             continue;
+        }
+        if again.due(Instant::now()) {
+            (last, had_focus) = (None, false);
         }
         // Copying happens elsewhere: the clipboard may differ on return.
         let focus = focused.load(Ordering::Relaxed);
@@ -178,4 +214,23 @@ fn fingerprint(width: usize, height: usize, rgba: &[u8]) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
             (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clipboard_is_offered_again_after_a_sign_in() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut a = OfferAgain::default();
+        let due: Vec<u64> = (0..300).filter(|&s| a.due(at(s))).collect();
+        assert_eq!(due, OfferAgain::AFTER);
+        // Something was copied in the guest: it is not taken away.
+        let mut a = OfferAgain::default();
+        assert!(!a.due(at(0)) && a.due(at(6)));
+        a.stop();
+        assert!((7..300).all(|s| !a.due(at(s))));
+    }
 }
