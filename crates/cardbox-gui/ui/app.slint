@@ -1,7 +1,7 @@
 // CardBox ARM manager: main window.
 
 import { Button, LineEdit, SpinBox, CheckBox, ComboBox, StandardListView, ScrollView,
-         TabWidget, GroupBox, Palette, VerticalBox, HorizontalBox } from "std-widgets.slint";
+         TabWidget, GroupBox, Palette, VerticalBox, HorizontalBox, ProgressIndicator } from "std-widgets.slint";
 export { VmWindow } from "window.slint";
 
 export struct VmItem {
@@ -376,6 +376,20 @@ export component AppWindow inherits Window {
     in property <string> host-info;
     in property <bool> italian;
     callback choose-language(bool);
+
+    in property <string> version;
+    // See `stage` in update.rs.
+    in-out property <int> update-stage;
+    in property <string> update-version;
+    in property <string> update-message;
+    in property <float> update-progress;
+    in property <bool> update-direct;
+    in property <bool> update-auto: true;
+    in-out property <bool> show-update;
+    callback check-updates();
+    callback install-update();
+    callback open-release();
+    callback choose-update-auto(bool);
 
     // Details tab, settings, snapshots, console.
     in-out property <int> tab: 0;
@@ -765,6 +779,11 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                 }
                 LanguageLabel {
+                    name: root.update-version != "" ? @tr("Update to {}", root.update-version) : @tr("Version {}", root.version);
+                    chosen: root.update-version != "";
+                    clicked => { root.show-update = true; }
+                }
+                LanguageLabel {
                     name: "Italiano";
                     chosen: root.italian;
                     clicked => { root.choose-language(true); }
@@ -779,6 +798,61 @@ export component AppWindow inherits Window {
     }
 
     // ---- dialogs ----------------------------------------------------------
+    if root.show-update: Modal {
+        Text {
+            text: root.update-version != "" ? @tr("Version {} is available", root.update-version) : @tr("Updates");
+            font-size: 18px;
+            font-weight: 700;
+        }
+        Text {
+            text: root.update-stage == 1 ? @tr("Checking...")
+                : root.update-stage == 2 ? @tr("You have the latest version.")
+                : root.update-stage == 3 ? (root.update-direct ? @tr("The program closes and updates itself. Your machines stay as they are.") : @tr("This copy is updated by hand, from the page of the new version."))
+                : root.update-stage == 4 ? (root.update-progress < 1 ? @tr("Downloading: {}%", round(root.update-progress * 100)) : @tr("Installing..."))
+                : @tr("Version {}", root.version);
+            wrap: word-wrap;
+        }
+        if root.update-message != "": Text {
+            text: root.update-message;
+            color: #c0392b;
+            wrap: word-wrap;
+        }
+        if root.update-stage == 4: ProgressIndicator {
+            progress: root.update-progress;
+            indeterminate: root.update-progress >= 1;
+        }
+        CheckBox {
+            text: @tr("Check at the start");
+            checked: root.update-auto;
+            toggled => { root.choose-update-auto(self.checked); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: @tr("Close");
+                enabled: root.update-stage != 4;
+                clicked => { root.show-update = false; }
+            }
+            if root.update-version != "" && root.update-direct: Button {
+                text: @tr("What's new");
+                clicked => { root.open-release(); }
+            }
+            Button {
+                text: root.update-version == "" ? @tr("Check now") : root.update-direct ? @tr("Update") : @tr("Open the page");
+                primary: true;
+                enabled: root.update-stage != 1 && root.update-stage != 4;
+                clicked => {
+                    if (root.update-version == "") {
+                        root.check-updates();
+                    } else {
+                        root.install-update();
+                    }
+                }
+            }
+        }
+    }
+
     if root.show-new: Modal {
         // What the chosen system needs to run well.
         function suggest() {

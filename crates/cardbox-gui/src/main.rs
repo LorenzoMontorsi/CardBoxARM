@@ -7,6 +7,7 @@
 
 mod form;
 mod lang;
+mod update;
 
 use anyhow::{Context, Result, anyhow, bail};
 use cardbox_arm::boot::BootConfig;
@@ -143,6 +144,11 @@ fn open_window(m: &VmManager, name: &str) -> Result<()> {
 }
 
 impl State {
+    /// Some machine is on, started here or elsewhere.
+    fn any_running(&self) -> bool {
+        self.vms.iter().any(|v| self.is_running(&v.name))
+    }
+
     fn is_running(&self, name: &str) -> bool {
         self.running.contains_key(name) || self.manager.is_running(name)
     }
@@ -540,6 +546,10 @@ fn main() -> Result<()> {
     let ui = AppWindow::new()?;
     lang::apply();
     let (state, _timer) = connect(&ui, manager);
+    {
+        let (home, state) = (state.borrow().manager.home().to_path_buf(), state.clone());
+        update::init(&ui, home, move || state.borrow().any_running());
+    }
     ui.run()?;
     power_off_all(&mut state.borrow_mut());
     Ok(())

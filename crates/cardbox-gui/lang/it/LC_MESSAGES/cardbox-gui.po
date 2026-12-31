@@ -320,3 +320,51 @@ msgstr "Gli appunti condivisi sono spenti: con le sole Guest Additions, copia e 
 
 msgid "Turn on the clipboard"
 msgstr "Attiva gli appunti"
+
+msgid "Update to {}"
+msgstr "Aggiorna alla {}"
+
+msgid "Version {}"
+msgstr "Versione {}"
+
+msgid "Updates"
+msgstr "Aggiornamenti"
+
+msgid "Version {} is available"
+msgstr "È disponibile la versione {}"
+
+msgid "Checking..."
+msgstr "Controllo..."
+
+msgid "You have the latest version."
+msgstr "Hai già l'ultima versione."
+
+msgid "The program closes and updates itself. Your machines stay as they are."
+msgstr "Il programma si chiude e si aggiorna. Le tue macchine restano come sono."
+
+msgid "This copy is updated by hand, from the page of the new version."
+msgstr "Questa copia si aggiorna a mano, dalla pagina della nuova versione."
+
+msgid "Downloading: {}%"
+msgstr "Scarico: {}%"
+
+msgid "Installing..."
+msgstr "Installo..."
+
+msgid "Check at the start"
+msgstr "Controlla all'avvio"
+
+msgid "Close"
+msgstr "Chiudi"
+
+msgid "What's new"
+msgstr "Novità"
+
+msgid "Open the page"
+msgstr "Apri la pagina"
+
+msgid "Update"
+msgstr "Aggiorna"
+
+msgid "Check now"
+msgstr "Controlla ora"

@@ -86,6 +86,9 @@ Systems for PCs (x86 and x64) too, translated.
 
 The interface speaks English and Italian: it starts in the language of the Mac, and you can change it at the bottom right.
 
+
+**Updates:** at the start the manager asks GitHub whether there is a new version, and says so at the bottom right. One click downloads it, checks its SHA-256 and installs it. Nothing about you or your machines is sent, and you can turn the check off there.
+
 <details>
 <summary><b>Building from source</b></summary>
 
@@ -200,6 +203,9 @@ Tested on an M2 only.
 **Sospendi** (macchine x86 e x64) salva quello che la macchina sta facendo e la spegne: con *Riprendi* riparte da lì, con i programmi ancora aperti. Con le Guest Additions della 0.4.2 o successive l'orologio torna subito giusto; senza, resta indietro del tempo passato in sospensione, finché il sistema non si sincronizza con Internet.
 
 L'interfaccia è in italiano e in inglese: parte nella lingua del Mac, e la cambi in basso a destra.
+
+
+**Aggiornamenti:** all'avvio il manager chiede a GitHub se c'è una nuova versione e lo dice in basso a destra. Con un clic la scarica, ne controlla lo SHA-256 e la installa. Non invia niente di te o delle tue macchine, e il controllo si disattiva da lì.
 
 <details>
 <summary><b>Compilare dai sorgenti</b></summary>

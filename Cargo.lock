@@ -782,15 +782,18 @@ version = "0.4.2"
 dependencies = [
  "anyhow",
  "arboard",
+ "cardbox-additions",
  "cardbox-arm",
  "cardbox-core",
  "cardbox-vmm",
  "env_logger",
  "log",
  "rfd",
+ "serde_json",
  "slint",
  "slint-build",
  "sys-locale",
+ "tempfile",
 ]
 
 [[package]]

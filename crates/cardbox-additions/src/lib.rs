@@ -56,6 +56,31 @@ fn is_complete(files: &[(&str, &[u8])]) -> bool {
     has("Installa.cmd") && has("linux/installa.sh")
 }
 
+/// Downloads `url`, over HTTPS only, to `dest`.
+pub fn fetch_url(url: &str, dest: &Path) -> io::Result<()> {
+    let done = Command::new("/usr/bin/curl")
+        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https"])
+        .args(["--tlsv1.2", "--connect-timeout", "20", "-o"])
+        .arg(dest)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if done.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("curl: {done}")))
+    }
+}
+
+/// The SHA-256 of a file, which may be large.
+pub fn sha256_hex(path: &Path) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hasher)?;
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// Downloads the CD; refuses it unless its SHA-256 is `sha256`.
 fn download(home: &Path, url: &str, sha256: &str) -> io::Result<PathBuf> {
     let dir = home.join(".additions");
