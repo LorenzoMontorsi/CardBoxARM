@@ -78,7 +78,11 @@ pub fn fetch_url(url: &str, dest: &Path) -> io::Result<()> {
 pub fn sha256_hex(path: &Path) -> io::Result<String> {
     let mut hasher = Sha256::new();
     io::copy(&mut fs::File::open(path)?, &mut hasher)?;
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Downloads the CD; refuses it unless its SHA-256 is `sha256`.

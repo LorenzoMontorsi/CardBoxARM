@@ -480,7 +480,12 @@ mod tests {
     #[test]
     fn only_a_later_version_is_new() {
         assert!(is_newer("2.0.1", "2.0.0") && is_newer("v2.10.0", "2.9.9"));
-        for (a, b) in [("2.0.0", "2.0.0"), ("1.9.9", "2.0.0"), ("3.0-rc1", "2.0.0"), ("", "1.0.0")] {
+        for (a, b) in [
+            ("2.0.0", "2.0.0"),
+            ("1.9.9", "2.0.0"),
+            ("3.0-rc1", "2.0.0"),
+            ("", "1.0.0"),
+        ] {
             assert!(!is_newer(a, b), "{a}");
         }
     }
@@ -551,7 +556,10 @@ mod tests {
         // Not signed: refused, and the old one stays.
         assert!(replace_app_with(&from, &app).is_err());
         assert!(text().ends_with("old"));
-        run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&packed)).unwrap();
+        run(Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&packed))
+        .unwrap();
         let image = dir.path().join("a.dmg");
         run(Command::new("hdiutil")
             .args(["create", "-quiet", "-fs", "HFS+", "-srcfolder"])
